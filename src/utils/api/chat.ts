@@ -1,6 +1,6 @@
 import { api } from './client';
 import { getApiErrorStatus } from '../typeGuards';
-import type { ChannelDetailResponse } from '../../types/chat';
+import type { ChannelDetailResponse, ChatUpdatesResponse } from '../../types/chat';
 
 export const chatAPI = {
   getChannels: async () => {
@@ -12,7 +12,8 @@ export const chatAPI = {
     channelId: string | number,
     limit: number = 50,
     since: number = 0,
-    until?: number
+    until?: number,
+    timeout?: number
   ) => {
     const params = new URLSearchParams();
     params.append('limit', limit.toString());
@@ -21,7 +22,10 @@ export const chatAPI = {
       params.append('until', until.toString());
     }
 
-    const response = await api.get(`/api/v2/chat/channels/${channelId}/messages?${params}`);
+    const response = await api.get(
+      `/api/v2/chat/channels/${channelId}/messages?${params}`,
+      timeout ? { timeout } : undefined
+    );
     return response.data;
   },
 
@@ -44,6 +48,19 @@ export const chatAPI = {
       },
     });
     return response.data;
+  },
+
+  /**
+   * 拉取已加入频道的 presence（含 last_message_id / last_read_id）。
+   * 该接口与 lazer 的 GetUpdatesRequest 一致，可用一次请求拿到全部频道的游标。
+   */
+  getChannelUpdates: async (since: number = 0) => {
+    const params = new URLSearchParams();
+    params.append('includes[]', 'presence');
+    params.append('since', since.toString());
+
+    const response = await api.get(`/api/v2/chat/updates?${params}`, { timeout: 10000 });
+    return response.data as ChatUpdatesResponse;
   },
 
   markAsRead: async (channelId: string | number, messageId: number) => {

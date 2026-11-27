@@ -181,11 +181,11 @@ const MessagesPage: React.FC = () => {
   // 增量补拉：只取 since 之后的消息。WebSocket 静默失效（例如同账号多端登录时
   // 旧连接被服务端替换）或断线期间漏掉的消息，都靠这里收敛。
   const syncChannelSince = useCallback(
-    async (channelId: number): Promise<number> => {
+    async (channelId: number): Promise<{ added: number; ok: boolean }> => {
       const since = lastMessageIdRef.current.get(channelId) ?? 0;
       try {
-        const incoming = (await chatAPI.getChannelMessages(channelId, 50, since)) as ChatMessage[];
-        if (!Array.isArray(incoming) || incoming.length === 0) return 0;
+        const incoming = (await chatAPI.getChannelMessages(channelId, 50, since, undefined, 10000)) as ChatMessage[];
+        if (!Array.isArray(incoming) || incoming.length === 0) return { added: 0, ok: true };
 
         const normalized = incoming.map((msg) => ({
           ...msg,
@@ -200,7 +200,7 @@ const MessagesPage: React.FC = () => {
         // 不是当前频道：只推进游标与未读标记，不动消息列表
         if (selectedChannelRef.current?.channel_id !== channelId) {
           bumpChannelLastMessage(channelId, maxId);
-          return normalized.length;
+          return { added: normalized.length, ok: true };
         }
 
         setMessages((prev) => {
@@ -214,14 +214,55 @@ const MessagesPage: React.FC = () => {
           return all;
         });
 
-        return normalized.length;
+        return { added: normalized.length, ok: true };
       } catch (error) {
         console.warn(`增量同步频道 ${channelId} 失败:`, error);
-        return 0;
+        return { added: 0, ok: false };
       }
     },
     [bumpChannelLastMessage]
   );
+
+  // 一次请求拿到所有已加入频道的游标（与 lazer 的 GetUpdatesRequest 同源）。
+  // 仅靠推送时，同账号多端登录会让网页 socket 被顶掉且不触发 onclose，
+  // 非当前频道的新消息就完全感知不到；这里用它补齐侧栏未读。
+  const syncChannelPresence = useCallback(async (): Promise<boolean> => {
+    try {
+      const updates = await chatAPI.getChannelUpdates();
+      const presence = updates?.presence;
+      if (!Array.isArray(presence) || presence.length === 0) return true;
+
+      const byId = new Map<number, ChatChannel>();
+      presence.forEach((channel) => {
+        if (typeof channel?.channel_id === 'number') byId.set(channel.channel_id, channel);
+      });
+      if (byId.size === 0) return true;
+
+      setChannels((prev) =>
+        prev.map((channel) => {
+          const serverChannel = byId.get(channel.channel_id);
+          if (!serverChannel) return channel;
+
+          // 游标只前进不后退：本地已收到更新的消息时，服务端快照可能更旧
+          const localLast = channel.last_message_id ?? 0;
+          const serverLast = serverChannel.last_message_id ?? 0;
+          const lastMessageId = Math.max(localLast, serverLast);
+          if (lastMessageId === localLast && channel.last_read_id !== undefined) return channel;
+
+          return {
+            ...channel,
+            last_message_id: lastMessageId,
+            last_read_id: channel.last_read_id ?? serverChannel.last_read_id ?? 0,
+          };
+        })
+      );
+
+      return true;
+    } catch (error) {
+      console.warn('同步频道 presence 失败:', error);
+      return false;
+    }
+  }, []);
 
   // 使用通知系统
   const { notifications, unreadCount, markAsRead, refresh, removeNotificationByObject } =
@@ -356,32 +397,84 @@ const MessagesPage: React.FC = () => {
     },
   });
 
-  // 实时通道自愈：可见时每 5s 按游标补拉当前频道，切回标签页立即补一次。
+  // 实时通道自愈：可见时按游标补拉当前频道，同时同步全部频道的 presence。
   // WebSocket 可能「假连接」（同账号多端登录时旧 socket 被服务端替换后不会触发 onclose），
-  // 因此不能只依赖推送。
+  // 因此不能只依赖推送。连续失败时退避，避免服务端异常期间每 5s 打一次。
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    const syncSelectedChannel = () => {
-      const channelId = selectedChannelRef.current?.channel_id;
-      if (!channelId || document.visibilityState !== 'visible') return;
-      void syncChannelSince(channelId).then((count) => {
-        if (count > 0) console.log(`增量补拉频道 ${channelId}: 补回 ${count} 条消息`);
-      });
+    let stopped = false;
+    let timer: number | null = null;
+    let running = false;
+    let failures = 0;
+    let lastPresenceAt = 0;
+
+    const schedule = (delay: number) => {
+      if (stopped) return;
+      timer = window.setTimeout(run, delay);
     };
 
-    const timer = window.setInterval(syncSelectedChannel, 5000);
+    const run = async () => {
+      // 单链保证：正在执行时不重入，否则 visibilitychange 会叠加出多条调度链
+      if (stopped || running) return;
+      running = true;
+      timer = null;
+
+      let ok = true;
+      if (document.visibilityState === 'visible') {
+        // 未读角标不需要 5s 精度，presence 每 10s 拉一次即可
+        if (Date.now() - lastPresenceAt >= 10000) {
+          ok = await syncChannelPresence();
+          lastPresenceAt = Date.now();
+        }
+        const channelId = selectedChannelRef.current?.channel_id;
+        if (channelId) {
+          const result = await syncChannelSince(channelId);
+          if (result.added > 0) {
+            console.log(`增量补拉频道 ${channelId}: 补回 ${result.added} 条消息`);
+          }
+          ok = ok && result.ok;
+        }
+      }
+
+      running = false;
+      failures = ok ? 0 : failures + 1;
+      schedule(failures >= 3 ? 30000 : failures > 0 ? 10000 : 5000);
+    };
+
+    void run();
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') syncSelectedChannel();
+      if (document.visibilityState !== 'visible') return;
+      // 切回标签页时立刻补一次，并重置退避
+      failures = 0;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      void run();
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      window.clearInterval(timer);
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isAuthenticated, syncChannelSince]);
+  }, [isAuthenticated, syncChannelSince, syncChannelPresence]);
+
+  // 重连成功（false -> true）时立即补一次，覆盖断线期间漏掉的消息
+  useEffect(() => {
+    const wasConnected = prevChatConnectedRef.current;
+    prevChatConnectedRef.current = chatConnected;
+    if (!chatConnected || wasConnected) return;
+
+    const channelId = selectedChannelRef.current?.channel_id;
+    if (channelId) {
+      console.log(`WebSocket 已重连，补拉频道 ${channelId} 的消息`);
+      void syncChannelSince(channelId);
+    }
+  }, [chatConnected, syncChannelSince]);
 
   // 重连成功（false -> true）时立即补一次，覆盖断线期间漏掉的消息
   useEffect(() => {

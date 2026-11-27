@@ -74,6 +74,11 @@ export interface ChannelDetailResponse {
   users: User[];
 }
 
+export interface ChatUpdatesResponse {
+  presence?: ChatChannel[];
+  silences?: unknown[];
+}
+
 export interface NewPrivateMessageResponse {
   channel: ChatChannel;
   message: ChatMessage;
