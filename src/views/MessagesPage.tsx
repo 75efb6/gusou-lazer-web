@@ -57,6 +57,12 @@ const mergeChannelMetadata = (
   recent_messages: serverChannel.recent_messages ?? channel.recent_messages,
 });
 
+// 记录每个频道已见的最大消息 ID，作为增量补拉的游标（重连/切后台/轮询都依赖它）
+const raiseMessageCursor = (store: Map<number, number>, channelId: number, messageId: number) => {
+  if (!Number.isFinite(channelId) || !Number.isFinite(messageId) || messageId <= 0) return;
+  if (messageId > (store.get(channelId) ?? 0)) store.set(channelId, messageId);
+};
+
 type ActiveTab = 'channels' | 'notifications';
 type ChannelFilter = 'all' | 'private' | 'team' | 'public';
 
@@ -69,6 +75,10 @@ const MessagesPage: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // 保存最新消息数组避免 WebSocket 回调闭包使用过期的 messages
   const messagesRef = useRef<ChatMessage[]>([]);
+  // 每个频道的增量补拉游标（channelId -> 已见最大 message_id）
+  const lastMessageIdRef = useRef<Map<number, number>>(new Map());
+  // WebSocket 连接状态的前一帧，用于识别「重连成功」这一跳变
+  const prevChatConnectedRef = useRef<boolean>(false);
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [isMobile, setIsMobile] = useState(false);
@@ -89,6 +99,11 @@ const MessagesPage: React.FC = () => {
             ...msg,
             timestamp: convertUTCToLocal(msg.timestamp),
           }));
+
+          // 首屏数据同时作为增量补拉的起点
+          messagesWithLocalTime.forEach((msg) =>
+            raiseMessageCursor(lastMessageIdRef.current, channelId, msg.message_id)
+          );
 
           console.log(`频道 ${channelId} 消息加载完成: ${messagesWithLocalTime.length} 条`);
           return messagesWithLocalTime;
@@ -143,6 +158,71 @@ const MessagesPage: React.FC = () => {
     );
   }, []);
 
+  // 非当前频道收到新消息时推进 last_message_id，让侧栏未读角标亮起来。
+  // last_read_id 缺失（列表接口不返回该字段）时用「上一条已知消息」补位，
+  // 否则 ChannelItem 会因两侧字段不齐而永远判定为无未读。
+  const bumpChannelLastMessage = useCallback(
+    (channelId: number, messageId: number) => {
+      setChannels((prev) =>
+        prev.map((channel) => {
+          if (channel.channel_id !== channelId) return channel;
+          const previousLast = channel.last_message_id ?? 0;
+          return {
+            ...channel,
+            last_message_id: Math.max(previousLast, messageId),
+            last_read_id: channel.last_read_id ?? previousLast,
+          };
+        })
+      );
+    },
+    [setChannels]
+  );
+
+  // 增量补拉：只取 since 之后的消息。WebSocket 静默失效（例如同账号多端登录时
+  // 旧连接被服务端替换）或断线期间漏掉的消息，都靠这里收敛。
+  const syncChannelSince = useCallback(
+    async (channelId: number): Promise<number> => {
+      const since = lastMessageIdRef.current.get(channelId) ?? 0;
+      try {
+        const incoming = (await chatAPI.getChannelMessages(channelId, 50, since)) as ChatMessage[];
+        if (!Array.isArray(incoming) || incoming.length === 0) return 0;
+
+        const normalized = incoming.map((msg) => ({
+          ...msg,
+          timestamp: convertUTCToLocal(msg.timestamp),
+        }));
+        normalized.forEach((msg) =>
+          raiseMessageCursor(lastMessageIdRef.current, channelId, msg.message_id)
+        );
+
+        const maxId = normalized.reduce((max, msg) => Math.max(max, msg.message_id), 0);
+
+        // 不是当前频道：只推进游标与未读标记，不动消息列表
+        if (selectedChannelRef.current?.channel_id !== channelId) {
+          bumpChannelLastMessage(channelId, maxId);
+          return normalized.length;
+        }
+
+        setMessages((prev) => {
+          const merged = new Map<number, ChatMessage>();
+          prev.forEach((msg) => merged.set(msg.message_id, msg));
+          normalized.forEach((msg) => merged.set(msg.message_id, msg));
+          const all = Array.from(merged.values()).sort(
+            (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+          );
+          messagesRef.current = all;
+          return all;
+        });
+
+        return normalized.length;
+      } catch (error) {
+        console.warn(`增量同步频道 ${channelId} 失败:`, error);
+        return 0;
+      }
+    },
+    [bumpChannelLastMessage]
+  );
+
   // 使用通知系统
   const { notifications, unreadCount, markAsRead, refresh, removeNotificationByObject } =
     useNotificationContext();
@@ -163,18 +243,13 @@ const MessagesPage: React.FC = () => {
         selectedChannelName: selectedChannelRef.current?.name,
       });
 
-      // 过滤自己的消息，不显示推送
-      if (message.sender_id === user?.id) {
-        console.log(
-          '收到自己的消息，跳过处理:',
-          message.message_id,
-          'sender_id:',
-          message.sender_id,
-          'user.id:',
-          user?.id
-        );
-        return;
-      }
+      // 多端登录时，同账号在 lazer 发出的消息 sender_id 也等于自己，
+      // 不能按 sender_id 直接丢弃（旧逻辑会导致“lazer 发言前端永远收不到”）。
+      // 改为依赖 message_id 去重，只在未读标记上区分是不是自己发的。
+      const isOwnMessage = message.sender_id === user?.id;
+
+      // 只要收到就推进游标，避免补拉时把这些消息再取一遍
+      raiseMessageCursor(lastMessageIdRef.current, message.channel_id, message.message_id);
 
       console.log('WebSocket收到消息（处理后）:', {
         messageId: message.message_id,
@@ -196,6 +271,10 @@ const MessagesPage: React.FC = () => {
         console.log('添加消息到当前频道，当前列表长度:', messagesRef.current.length);
         addMessageToList(message, 'websocket');
       } else if (currentSelectedChannel) {
+        // 其他频道的新消息：推进 last_message_id 触发侧栏未读，而不是直接丢弃
+        if (!isOwnMessage) {
+          bumpChannelLastMessage(message.channel_id, message.message_id);
+        }
         console.log(
           '消息不属于当前频道，当前频道:',
           currentSelectedChannel.channel_id,
@@ -203,6 +282,9 @@ const MessagesPage: React.FC = () => {
           message.channel_id
         );
       } else {
+        if (!isOwnMessage) {
+          bumpChannelLastMessage(message.channel_id, message.message_id);
+        }
         console.log('没有选中的频道，尝试找到对应频道并自动选择');
         console.log('当前频道列表长度:', channelsRef.current.length);
         console.log('目标频道ID:', message.channel_id);
@@ -273,6 +355,46 @@ const MessagesPage: React.FC = () => {
       }
     },
   });
+
+  // 实时通道自愈：可见时每 5s 按游标补拉当前频道，切回标签页立即补一次。
+  // WebSocket 可能「假连接」（同账号多端登录时旧 socket 被服务端替换后不会触发 onclose），
+  // 因此不能只依赖推送。
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const syncSelectedChannel = () => {
+      const channelId = selectedChannelRef.current?.channel_id;
+      if (!channelId || document.visibilityState !== 'visible') return;
+      void syncChannelSince(channelId).then((count) => {
+        if (count > 0) console.log(`增量补拉频道 ${channelId}: 补回 ${count} 条消息`);
+      });
+    };
+
+    const timer = window.setInterval(syncSelectedChannel, 5000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') syncSelectedChannel();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isAuthenticated, syncChannelSince]);
+
+  // 重连成功（false -> true）时立即补一次，覆盖断线期间漏掉的消息
+  useEffect(() => {
+    const wasConnected = prevChatConnectedRef.current;
+    prevChatConnectedRef.current = chatConnected;
+    if (!chatConnected || wasConnected) return;
+
+    const channelId = selectedChannelRef.current?.channel_id;
+    if (channelId) {
+      console.log(`WebSocket 已重连，补拉频道 ${channelId} 的消息`);
+      void syncChannelSince(channelId);
+    }
+  }, [chatConnected, syncChannelSince]);
 
   // 检测屏幕尺寸
   useEffect(() => {
@@ -441,8 +563,6 @@ const MessagesPage: React.FC = () => {
       });
     }
   }, [notifications, channels, user?.id]);
-
-  void chatConnected;
 
   // 清理定时器
   useEffect(() => {
@@ -846,6 +966,8 @@ const MessagesPage: React.FC = () => {
     console.log(
       `添加消息(${source}): ID=${message.message_id}, 频道ID=${message.channel_id}, 发送者=${message.sender_id}, 内容="${message.content.substring(0, 30)}"`
     );
+
+    raiseMessageCursor(lastMessageIdRef.current, message.channel_id, message.message_id);
 
     // 检查消息是否属于当前选中的频道
     const currentChannel = selectedChannelRef.current;
