@@ -1,5 +1,6 @@
 import { api } from './client';
 import { getApiErrorStatus } from '../typeGuards';
+import type { ChannelDetailResponse } from '../../types/chat';
 
 export const chatAPI = {
   getChannels: async () => {
@@ -80,13 +81,20 @@ export const chatAPI = {
     return response.data;
   },
 
-  joinChannel: async (channelId: string | number) => {
-    const response = await api.post(`/api/v2/chat/channels/${channelId}/join`);
+  // 频道详情是唯一稳定返回 current_user_attributes / users / recent_messages 的接口，
+  // 频道列表只给基础字段，切频道时需要用它补全权限信息
+  getChannelDetail: async (channelId: string | number) => {
+    const response = await api.get(`/api/v2/chat/channels/${channelId}`);
+    return response.data as ChannelDetailResponse;
+  },
+
+  joinChannel: async (channelId: string | number, userId: string | number) => {
+    const response = await api.put(`/api/v2/chat/channels/${channelId}/users/${userId}`);
     return response.data;
   },
 
-  leaveChannel: async (channelId: string | number) => {
-    const response = await api.post(`/api/v2/chat/channels/${channelId}/leave`);
+  leaveChannel: async (channelId: string | number, userId: string | number) => {
+    const response = await api.delete(`/api/v2/chat/channels/${channelId}/users/${userId}`);
     return response.data;
   },
 

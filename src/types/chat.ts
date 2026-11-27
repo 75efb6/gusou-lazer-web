@@ -69,6 +69,11 @@ export interface PrivateMessageResponse {
   message: ChatMessage;
 }
 
+export interface ChannelDetailResponse {
+  channel: ChatChannel;
+  users: User[];
+}
+
 export interface NewPrivateMessageResponse {
   channel: ChatChannel;
   message: ChatMessage;
