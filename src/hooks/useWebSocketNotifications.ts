@@ -237,40 +237,20 @@ export const useWebSocketNotifications = ({
 
           if (chatData?.messages) {
             console.log('处理消息数组:', chatData.messages);
+            // 注意：不能再按 sender_id === 自己 过滤。
+            // 同一账号在 lazer 与网页同时在线时，lazer 发出的消息 sender_id 就是自己，
+            // 过滤掉会导致网页永远收不到 lazer 的发言。去重交给 message_id。
             chatData.messages.forEach((msg) => {
-              // 过滤自己的消息
-              if (msg.sender_id && currentUser && msg.sender_id === currentUser.id) {
-                console.log(`✓ 过滤自己的聊天消息: ${msg.message_id}, 发送者ID: ${msg.sender_id}`);
-                return;
-              }
-              console.log('发送他人消息到回调:', msg);
               dispatchChatMessage(msg);
             });
           } else if (chatData?.message) {
             // 可能是单个消息而不是数组
             const msg = toChatMessage(chatData.message);
             if (!msg) return;
-            // 过滤自己的消息
-            if (msg.sender_id && currentUser && msg.sender_id === currentUser.id) {
-              console.log(
-                `✓ 过滤自己的单个聊天消息: ${msg.message_id}, 发送者ID: ${msg.sender_id}`
-              );
-              return;
-            }
-            console.log('处理他人单个消息:', msg);
             dispatchChatMessage(msg);
           } else if (chatData && typeof chatData === 'object') {
             // 可能消息数据直接在data中
-            const msg = chatData as ChatMessage;
-            // 过滤自己的消息
-            if (msg.sender_id && currentUser && msg.sender_id === currentUser.id) {
-              console.log(
-                `✓ 过滤自己的直接消息数据: ${msg.message_id}, 发送者ID: ${msg.sender_id}`
-              );
-              return;
-            }
-            console.log('处理他人直接消息数据:', msg);
-            dispatchChatMessage(msg);
+            dispatchChatMessage(chatData as ChatMessage);
           }
         }
         // 处理直接的消息格式（服务器直接发送ChatMessage格式的数据）
@@ -298,14 +278,7 @@ export const useWebSocketNotifications = ({
             uuid: message.data.uuid as string | undefined,
           };
 
-          // 过滤自己的消息
-          if (chatMessage.sender_id && currentUser && chatMessage.sender_id === currentUser.id) {
-            console.log(
-              `✓ 过滤自己的直接ChatMessage: ${chatMessage.message_id}, 发送者ID: ${chatMessage.sender_id}`
-            );
-            return;
-          }
-
+          // 同样不按 sender_id 过滤：多端登录时自己发的消息也要落到消息列表（按 id 去重）
           dispatchChatMessage(chatMessage);
         }
         // 如果消息本身就是ChatMessage格式（没有嵌套在data中）
@@ -320,14 +293,6 @@ export const useWebSocketNotifications = ({
           console.log('处理直接消息格式（无嵌套）:', message);
           const chatMessage = toChatMessage(message);
           if (!chatMessage) return;
-
-          // 过滤自己的消息
-          if (chatMessage.sender_id && currentUser && chatMessage.sender_id === currentUser.id) {
-            console.log(
-              `✓ 过滤自己的无嵌套消息: ${chatMessage.message_id}, 发送者ID: ${chatMessage.sender_id}`
-            );
-            return;
-          }
 
           dispatchChatMessage(chatMessage);
         }
