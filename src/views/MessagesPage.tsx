@@ -39,6 +39,24 @@ const convertUTCToLocal = (utcTimeString: string): string => {
 type TokenizedCallback = ((...args: never[]) => unknown) & { currentToken?: symbol };
 type WindowWithMessageFallbackTimers = Window & { messageFallbackTimers?: Set<NodeJS.Timeout> };
 
+// 频道列表接口只返回基础字段，权限相关字段以详情接口和 chat.channel.join 事件为准。
+// 只合并这些字段，避免覆盖前端维护的展示信息（例如私聊频道的自定义标题）。
+const mergeChannelMetadata = (
+  channel: ChatChannel,
+  serverChannel: Partial<ChatChannel>
+): ChatChannel => ({
+  ...channel,
+  description: serverChannel.description ?? channel.description,
+  icon: serverChannel.icon ?? channel.icon,
+  moderated: serverChannel.moderated ?? channel.moderated,
+  message_length_limit: serverChannel.message_length_limit ?? channel.message_length_limit,
+  current_user_attributes: serverChannel.current_user_attributes ?? channel.current_user_attributes,
+  last_read_id: serverChannel.last_read_id ?? channel.last_read_id,
+  last_message_id: serverChannel.last_message_id ?? channel.last_message_id,
+  users: serverChannel.users ?? channel.users,
+  recent_messages: serverChannel.recent_messages ?? channel.recent_messages,
+});
+
 type ActiveTab = 'channels' | 'notifications';
 type ChannelFilter = 'all' | 'private' | 'team' | 'public';
 
@@ -230,6 +248,28 @@ const MessagesPage: React.FC = () => {
               });
           }
         }
+      }
+    },
+    onChannelEvent: (event, data) => {
+      if (event !== 'chat.channel.join' || !data || typeof data !== 'object') return;
+      const serverChannel = data as Partial<ChatChannel>;
+      if (typeof serverChannel.channel_id !== 'number') return;
+
+      setChannels((prev) =>
+        prev.map((ch) =>
+          ch.channel_id === serverChannel.channel_id ? mergeChannelMetadata(ch, serverChannel) : ch
+        )
+      );
+      setSelectedChannel((prev) =>
+        prev && prev.channel_id === serverChannel.channel_id
+          ? mergeChannelMetadata(prev, serverChannel)
+          : prev
+      );
+      if (selectedChannelRef.current?.channel_id === serverChannel.channel_id) {
+        selectedChannelRef.current = mergeChannelMetadata(
+          selectedChannelRef.current,
+          serverChannel
+        );
       }
     },
   });
@@ -440,19 +480,64 @@ const MessagesPage: React.FC = () => {
     [t]
   );
 
+  // 进入频道前同步服务端状态：显式加入频道（后端只向频道成员广播实时消息），
+  // 并用详情接口补全列表接口缺失的 current_user_attributes 等字段
+  const prepareChannel = useCallback(
+    async (channel: ChatChannel): Promise<ChatChannel> => {
+      const channelId = channel.channel_id;
+
+      // 私聊频道由后端在创建时建立成员关系，重复加入没有意义
+      const joinRequest: Promise<unknown> =
+        user?.id && channel.type !== 'PM'
+          ? chatAPI.joinChannel(channelId, user.id).catch((error: unknown) => {
+              console.warn(`加入频道 ${channelId} 失败:`, error);
+            })
+          : Promise.resolve();
+
+      const [detail] = await Promise.all([
+        chatAPI.getChannelDetail(channelId).catch((error: unknown): null => {
+          console.warn(`获取频道 ${channelId} 详情失败:`, error);
+          return null;
+        }),
+        joinRequest,
+      ]);
+
+      if (!detail?.channel) return channel;
+
+      const merged = mergeChannelMetadata(channel, detail.channel);
+      const memberIds = Array.isArray(detail.users) ? detail.users.map((item) => item.id) : [];
+      return memberIds.length > 0 && !merged.users?.length
+        ? { ...merged, users: memberIds }
+        : merged;
+    },
+    [user]
+  );
+
   // 选择频道，加载消息，并添加新消息
-  const selectChannelAndAddMessage = async (channel: ChatChannel, newMessage: ChatMessage) => {
-    console.log('选择频道并添加消息:', channel.name, '频道ID:', channel.channel_id);
+  const selectChannelAndAddMessage = async (inputChannel: ChatChannel, newMessage: ChatMessage) => {
+    console.log('选择频道并添加消息:', inputChannel.name, '频道ID:', inputChannel.channel_id);
     // 重置首次加载标记，用于滚动判断
     initialLoadRef.current = true;
-    setSelectedChannel(channel);
-    selectedChannelRef.current = channel;
+    setSelectedChannel(inputChannel);
+    selectedChannelRef.current = inputChannel;
     // 记录本次请求，用于竞态检测
     const requestToken = Symbol('channel-load');
     (selectChannelAndAddMessage as TokenizedCallback).currentToken = requestToken;
 
     if (isMobile) {
       setShowSidebar(false);
+    }
+
+    const channel = await prepareChannel(inputChannel);
+    if ((selectChannelAndAddMessage as TokenizedCallback).currentToken !== requestToken) return;
+    if (channel !== inputChannel) {
+      setSelectedChannel(channel);
+      selectedChannelRef.current = channel;
+      setChannels((prev) =>
+        prev.map((ch) =>
+          ch.channel_id === channel.channel_id ? mergeChannelMetadata(ch, channel) : ch
+        )
+      );
     }
 
     try {
@@ -588,12 +673,19 @@ const MessagesPage: React.FC = () => {
   };
 
   // 选择频道并加载消息
-  const selectChannel = async (channel: ChatChannel) => {
-    console.log('选择频道:', channel.name, '类型:', channel.type, '频道ID:', channel.channel_id);
+  const selectChannel = async (inputChannel: ChatChannel) => {
+    console.log(
+      '选择频道:',
+      inputChannel.name,
+      '类型:',
+      inputChannel.type,
+      '频道ID:',
+      inputChannel.channel_id
+    );
     // 重置首次加载标记
     initialLoadRef.current = true;
-    setSelectedChannel(channel);
-    selectedChannelRef.current = channel;
+    setSelectedChannel(inputChannel);
+    selectedChannelRef.current = inputChannel;
     // 记录请求 token 用于竞态
     const requestToken = Symbol('channel-load');
     (selectChannel as TokenizedCallback).currentToken = requestToken;
@@ -602,8 +694,20 @@ const MessagesPage: React.FC = () => {
       setShowSidebar(false);
     }
 
+    const channel = await prepareChannel(inputChannel);
+    if ((selectChannel as TokenizedCallback).currentToken !== requestToken) return;
+    if (channel !== inputChannel) {
+      setSelectedChannel(channel);
+      selectedChannelRef.current = channel;
+      setChannels((prev) =>
+        prev.map((ch) =>
+          ch.channel_id === channel.channel_id ? mergeChannelMetadata(ch, channel) : ch
+        )
+      );
+    }
+
     // 如果是私聊频道，尝试获取用户信息并更新频道显示
-    if (channel.type === 'PM' && channel.users.length > 0) {
+    if (channel.type === 'PM' && channel.users?.length > 0) {
       try {
         // 获取私聊对象的用户信息
         const targetUserId = channel.users.find((id) => id !== user?.id);
@@ -2281,7 +2385,9 @@ const MessagesPage: React.FC = () => {
             <div className="flex-shrink-0">
               <MessageInput
                 onSendMessage={sendMessage}
-                disabled={!selectedChannel?.current_user_attributes?.can_message}
+                // 频道列表接口不返回 current_user_attributes，缺字段时必须按"可以发送"处理，
+                // 只有服务端明确返回 false（被禁言等）才禁用输入框
+                disabled={selectedChannel?.current_user_attributes?.can_message === false}
                 placeholder={
                   selectedChannel?.current_user_attributes?.can_message_error ||
                   t('messages.chat.placeholder')

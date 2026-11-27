@@ -97,6 +97,8 @@ interface UseWebSocketNotificationsProps {
   currentUser?: User | null;
   onNewMessage?: (message: ChatMessage) => void;
   onNewNotification?: (notification: APINotification) => void;
+  // 频道成员关系变化（chat.channel.join / chat.channel.part），用于同步服务端返回的频道权限
+  onChannelEvent?: (event: string, data: unknown) => void;
 }
 
 // ---------------- 全局单例状态，防止重复建立多个 WebSocket 连接 ----------------
@@ -106,6 +108,7 @@ let globalIsConnected = false; // 全局连接状态
 let globalConnectionError: string | null = null; // 全局连接错误
 const globalMessageListeners = new Set<(m: ChatMessage) => void>();
 const globalNotificationListeners = new Set<(n: APINotification) => void>();
+const globalChannelListeners = new Set<(event: string, data: unknown) => void>();
 const globalConnectionStateListeners = new Set<
   (connected: boolean, error: string | null) => void
 >(); // 连接状态监听器
@@ -138,6 +141,15 @@ const dispatchNotification = (n: APINotification) => {
     }
   });
 };
+const dispatchChannelEvent = (event: string, data: unknown) => {
+  globalChannelListeners.forEach((fn) => {
+    try {
+      fn(event, data);
+    } catch (e) {
+      console.error('分发频道事件给监听器失败', e);
+    }
+  });
+};
 const dispatchConnectionState = (connected: boolean, error: string | null) => {
   globalIsConnected = connected;
   globalConnectionError = error;
@@ -159,6 +171,7 @@ export const useWebSocketNotifications = ({
   currentUser,
   onNewMessage,
   onNewNotification,
+  onChannelEvent,
 }: UseWebSocketNotificationsProps) => {
   const [isConnected, setIsConnected] = useState(globalIsConnected);
   const [connectionError, setConnectionError] = useState<string | null>(globalConnectionError);
@@ -205,6 +218,11 @@ export const useWebSocketNotifications = ({
       try {
         const message: SocketMessage = JSON.parse(event.data);
         console.log('WebSocket收到原始消息:', message);
+
+        // 频道成员关系变化：服务端在加入/退出后会推一份带 current_user_attributes 的频道数据
+        if (message.event === 'chat.channel.join' || message.event === 'chat.channel.part') {
+          dispatchChannelEvent(message.event, message.data);
+        }
 
         // 处理各种聊天消息事件
         if (
@@ -596,6 +614,9 @@ export const useWebSocketNotifications = ({
     if (onNewNotification) {
       globalNotificationListeners.add(onNewNotification);
     }
+    if (onChannelEvent) {
+      globalChannelListeners.add(onChannelEvent);
+    }
     // 回放缓冲（只在新增监听器时执行一次）
     if (onNewMessage && messageBuffer.length) {
       console.log(`[WebSocket] 回放缓冲消息 ${messageBuffer.length} 条`);
@@ -621,10 +642,11 @@ export const useWebSocketNotifications = ({
       globalConnectionStateListeners.delete(connectionStateListener);
       if (onNewMessage) globalMessageListeners.delete(onNewMessage);
       if (onNewNotification) globalNotificationListeners.delete(onNewNotification);
+      if (onChannelEvent) globalChannelListeners.delete(onChannelEvent);
       // 不再在每次监听器清理时立即关闭连接，避免由于组件重渲染导致的闪断。
       // 连接关闭交由 disconnect()（认证失效或真正卸载）管理。
     };
-  }, [onNewMessage, onNewNotification]);
+  }, [onNewMessage, onNewNotification, onChannelEvent]);
 
   // 获取通知标题
   const getNotificationTitle = (notification: APINotification): string => {
