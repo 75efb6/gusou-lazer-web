@@ -4,12 +4,10 @@ import type { ChatChannel, ChatMessage, User } from '../types';
 // API缓存管理器
 class APICache {
   private userCache = new Map<number, { data: User; timestamp: number }>();
-  private channelMessagesCache = new Map<number, { data: ChatMessage[]; timestamp: number }>();
   private channelListCache: { data: ChatChannel[]; timestamp: number } | null = null;
   private pendingRequests = new Map<string, Promise<unknown>>();
 
   private readonly USER_CACHE_DURATION = 5 * 60 * 1000; // 5分钟
-  private readonly CHANNEL_MESSAGES_CACHE_DURATION = 2 * 60 * 1000; // 2分钟
   private readonly CHANNEL_LIST_CACHE_DURATION = 30 * 1000; // 30秒
 
   // 获取用户信息（带缓存）
@@ -88,15 +86,11 @@ class APICache {
     return results;
   }
 
-  // 获取频道消息（带缓存）
+  // 获取频道消息（不做时间缓存）
+  // 聊天消息必须实时：2 分钟缓存会让切频道/断线补拉拿到旧数据，
+  // 所以这里只合并同一频道的并发请求，不再缓存结果。
   async getChannelMessages(channelId: number): Promise<ChatMessage[] | null> {
     const cacheKey = `channel-messages-${channelId}`;
-
-    // 检查缓存
-    const cached = this.channelMessagesCache.get(channelId);
-    if (cached && Date.now() - cached.timestamp < this.CHANNEL_MESSAGES_CACHE_DURATION) {
-      return cached.data;
-    }
 
     // 检查是否有正在进行的请求
     if (this.pendingRequests.has(cacheKey)) {
@@ -109,12 +103,7 @@ class APICache {
 
       const messages = await promise;
 
-      // 缓存结果
       if (messages) {
-        this.channelMessagesCache.set(channelId, {
-          data: messages,
-          timestamp: Date.now(),
-        });
         return messages;
       }
 
@@ -171,14 +160,8 @@ class APICache {
   // 清除缓存
   clearCache() {
     this.userCache.clear();
-    this.channelMessagesCache.clear();
     this.channelListCache = null;
     this.pendingRequests.clear();
-  }
-
-  // 清除特定频道的消息缓存（当有新消息时）
-  invalidateChannelMessages(channelId: number) {
-    this.channelMessagesCache.delete(channelId);
   }
 
   // 清除频道列表缓存（当频道列表发生变化时）
