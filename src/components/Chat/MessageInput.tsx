@@ -8,16 +8,21 @@ interface MessageInputProps {
   disabled?: boolean;
   placeholder?: string;
   maxLength?: number;
+  initialValue?: string;
 }
+
+const MIN_HEIGHT = 40;
+const MAX_HEIGHT = 120;
 
 const MessageInput: React.FC<MessageInputProps> = ({
   onSendMessage,
   disabled = false,
   placeholder,
   maxLength = 1000,
+  initialValue = '',
 }) => {
   const { t } = useTranslation();
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(initialValue);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedPlaceholder = placeholder ?? t('messages.chat.placeholder');
 
@@ -26,11 +31,10 @@ const MessageInput: React.FC<MessageInputProps> = ({
     const textarea = textareaRef.current;
     if (textarea) {
       // 先重置高度以获取正确的 scrollHeight
-      textarea.style.height = '48px';
-      const newHeight = Math.min(Math.max(textarea.scrollHeight, 48), 120);
+      textarea.style.height = `${MIN_HEIGHT}px`;
+      const newHeight = Math.min(Math.max(textarea.scrollHeight, MIN_HEIGHT), MAX_HEIGHT);
       textarea.style.height = `${newHeight}px`;
-      // 确保没有滚动条
-      textarea.style.overflowY = newHeight >= 120 ? 'auto' : 'hidden';
+      textarea.style.overflowY = newHeight >= MAX_HEIGHT ? 'auto' : 'hidden';
     }
   }, [message]);
 
@@ -42,8 +46,7 @@ const MessageInput: React.FC<MessageInputProps> = ({
 
     // 重置输入框高度
     if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = '48px'; // 回到最小高度
+      textareaRef.current.style.height = `${MIN_HEIGHT}px`;
       textareaRef.current.style.overflowY = 'hidden';
     }
   };
@@ -68,73 +71,91 @@ const MessageInput: React.FC<MessageInputProps> = ({
     }
   };
 
-  return (
-    <div className=" px-3 pt-3 pb-2 bg-card border-t border-gray-200 dark:border-gray-700">
-      <div className="mb-3 flex items-end space-x-3">
-        {/* 消息输入区域 */}
-        <div className="flex-1 relative">
-          <textarea
-            ref={textareaRef}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyPress={handleKeyPress}
-            onPaste={handlePaste}
-            placeholder={resolvedPlaceholder}
-            disabled={disabled}
-            maxLength={maxLength}
-            className={`
-              w-full px-4 py-3 bg-gray-50 dark:bg-gray-700 
-              border border-gray-200 dark:border-gray-600 rounded-lg 
-              resize-none text-gray-900 dark:text-white 
-              placeholder-gray-500 dark:placeholder-gray-400 
-              focus:outline-none focus:ring-2 focus:ring-osu-pink focus:border-transparent
-              transition-all duration-200 overflow-hidden
-              [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]
-              ${disabled ? 'opacity-50 cursor-not-allowed' : ''}
-            `}
-            rows={1}
-            style={{
-              minHeight: '48px',
-              maxHeight: '120px',
-              scrollbarWidth: 'none',
-              msOverflowStyle: 'none',
-            }}
-          />
+  const isFull = message.length >= maxLength;
+  const isNearLimit = message.length >= maxLength * 0.8;
+  const canSend = message.trim().length > 0 && !disabled;
 
-          {/* 字符计数 */}
-          {message.length > maxLength * 0.8 && (
-            <div
-              className={`
-              absolute right-3 top-1 text-xs
-              ${message.length >= maxLength ? 'text-red-500' : 'text-gray-400'}
+  return (
+    <div className="px-3 pt-1 pb-3">
+      <div
+        className={`
+          flex flex-col rounded-xl border bg-card transition-shadow duration-200
+          ${
+            disabled
+              ? 'border-default'
+              : 'border-default focus-within:border-transparent focus-within:ring-2 focus-within:ring-osu-pink'
+          }
+        `}
+      >
+        <textarea
+          ref={textareaRef}
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          onKeyPress={handleKeyPress}
+          onPaste={handlePaste}
+          placeholder={resolvedPlaceholder}
+          disabled={disabled}
+          maxLength={maxLength}
+          className={`
+            w-full resize-none overflow-hidden rounded-t-xl bg-transparent
+            px-4 pt-3 pb-1 text-sm leading-6
+            text-text-primary placeholder:text-text-secondary
+            focus:outline-none
+            [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]
+            ${disabled ? 'cursor-not-allowed opacity-60' : ''}
+          `}
+          rows={1}
+          style={{
+            minHeight: `${MIN_HEIGHT}px`,
+            maxHeight: `${MAX_HEIGHT}px`,
+            scrollbarWidth: 'none',
+            msOverflowStyle: 'none',
+          }}
+        />
+
+        {/* 底部行：左侧限制提示，右侧字数 + 发送按钮，整行贴住框底 */}
+        <div className="flex items-center gap-2 px-2 pb-1.5 pl-4">
+          <span
+            className={`
+              min-w-0 flex-1 truncate text-[11px] leading-none
+              ${disabled ? 'text-red-400' : ''}
             `}
+          >
+            {disabled ? t('messages.chat.cannotSend') : ''}
+          </span>
+
+          {message.length > 0 && (
+            <span
+              className={`
+                flex-shrink-0 text-[11px] leading-none tabular-nums
+                ${isFull ? 'text-red-500' : isNearLimit ? 'text-amber-500' : 'text-text-secondary'}
+              `}
             >
               {message.length}/{maxLength}
-            </div>
+            </span>
           )}
+
+          <motion.button
+            type="button"
+            whileTap={canSend ? { scale: 0.92 } : undefined}
+            onClick={handleSend}
+            disabled={!canSend}
+            aria-label={t('messages.chat.send')}
+            title={t('messages.chat.send')}
+            className={`
+              flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg
+              transition-colors duration-150
+              ${
+                canSend
+                  ? 'text-text-primary hover:bg-osu-pink/10 hover:text-osu-pink'
+                  : 'cursor-not-allowed text-text-secondary'
+              }
+            `}
+          >
+            <FiSend size={16} />
+          </motion.button>
         </div>
-
-        {/* 发送按钮 */}
-        <motion.button
-          whileHover={{ scale: disabled ? 1 : 1.05 }}
-          whileTap={{ scale: disabled ? 1 : 0.95 }}
-          onClick={handleSend}
-          disabled={!message.trim() || disabled}
-          className={`mb-[5px]
-            w-12 h-12 rounded-lg transition-all duration-200 flex items-center justify-center flex-shrink-0
-            ${
-              !message.trim() || disabled
-                ? 'bg-gray-200 dark:bg-gray-700 text-gray-400 cursor-not-allowed'
-                : 'bg-osu-pink text-white hover:bg-osu-pink/90 shadow-lg shadow-osu-pink/25'
-            }
-          `}
-        >
-          <FiSend size={16} />
-        </motion.button>
       </div>
-
-      {/* 简化的提示文字 */}
-      {disabled && <div className="mt-2 text-xs text-red-400">{t('messages.chat.cannotSend')}</div>}
     </div>
   );
 };
