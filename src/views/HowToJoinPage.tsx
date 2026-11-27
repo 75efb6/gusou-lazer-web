@@ -11,6 +11,7 @@ import {
   FaWindows,
 } from 'react-icons/fa';
 import { useTranslation } from 'react-i18next';
+import CustomSelect from '@/components/UI/CustomSelect';
 
 type ClientPlatform = 'windows' | 'linux' | 'macos' | 'android' | 'ios';
 type DesktopPlatform = Extract<ClientPlatform, 'windows' | 'linux' | 'macos'>;
@@ -273,17 +274,11 @@ const HowToJoinPage: React.FC = () => {
                         <span className="text-sm font-semibold text-text-primary">
                           {t('howToJoin.method1.steps.step1.platform')}
                         </span>
-                        <select
+                        <CustomSelect
                           value={platform}
-                          onChange={(event) => setPlatform(event.target.value as ClientPlatform)}
-                          className="mt-2 block w-full rounded-lg border border-default bg-card px-3 py-2.5 text-sm text-text-primary outline-none transition focus:border-osu-pink focus:ring-2 focus:ring-osu-pink/20"
-                        >
-                          {platformOptions.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(p) => setPlatform(p as ClientPlatform)}
+                          options={platformOptions}
+                        />
                       </label>
 
                       {isDesktopPlatform(platform) && (
@@ -291,19 +286,13 @@ const HowToJoinPage: React.FC = () => {
                           <span className="text-sm font-semibold text-text-primary">
                             {t('howToJoin.method1.steps.step1.architecture')}
                           </span>
-                          <select
+                          <CustomSelect
                             value={architecture}
-                            onChange={(event) =>
-                              setArchitecture(event.target.value as ClientArchitecture)
+                            onChange={(arch) =>
+                              setArchitecture(arch as ClientArchitecture)
                             }
-                            className="mt-2 block w-full rounded-lg border border-default bg-card px-3 py-2.5 text-sm text-text-primary outline-none transition focus:border-osu-pink focus:ring-2 focus:ring-osu-pink/20"
-                          >
-                            {architectureOptions.map((option) => (
-                              <option key={option.value} value={option.value}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </select>
+                            options={architectureOptions}
+                          />
                         </label>
                       )}
                     </div>
