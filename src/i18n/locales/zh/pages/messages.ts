@@ -20,6 +20,7 @@ export const messagesPage = {
       typing: '正在输入...',
       cannotSend: '无法发送消息',
       you: '你',
+      loadingChannel: '正在加载频道...',
     },
     notifications: {
       markAllRead: '全部标记为已读',
@@ -103,6 +104,7 @@ export const messagesPage = {
     },
     toasts: {
       loadMessagesFailed: '加载消息失败',
+      networkError: '网络连接异常，请检查网络后重试',
       sendMessageFailed: '发送消息失败',
       noPrivateNotifications: '没有需要处理的私聊通知',
       processResult: '处理完成：成功 {{success}} 个，失败 {{fail}} 个',

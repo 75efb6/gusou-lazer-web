@@ -21,8 +21,10 @@ import { useTranslation } from 'react-i18next';
 import MessageBubble from '../components/Chat/MessageBubble';
 import ChannelItem from '../components/Chat/ChannelItem';
 import MessageInput from '../components/Chat/MessageInput';
+import ChatLoadingOverlay from '../components/Chat/ChatLoadingOverlay';
 import PrivateMessageModal from '../components/Chat/PrivateMessageModal';
 import type { ChatChannel, ChatMessage, APINotification } from '../types';
+import { getApiErrorStatus } from '../utils/typeGuards';
 import toast from 'react-hot-toast';
 
 // UTC时间转换为本地时间
@@ -84,39 +86,58 @@ const MessagesPage: React.FC = () => {
   const [isMobile, setIsMobile] = useState(false);
   const [showSidebar, setShowSidebar] = useState(true);
   const [showNewPMModal, setShowNewPMModal] = useState(false);
+  // 频道切换/加载中：遮罩消息区与发送区，避免用户在旧内容上误操作
+  const [channelLoading, setChannelLoading] = useState(false);
+  const [showChannelOverlay, setShowChannelOverlay] = useState(false);
 
-  // 优化的频道消息加载函数，使用缓存API
-  const loadChannelMessages = useCallback(
-    async (channelId: number): Promise<ChatMessage[] | null> => {
-      try {
-        console.log(`开始加载频道 ${channelId} 的消息`);
+  // 加载很快时不闪遮罩，超过 150ms 才显示
+  useEffect(() => {
+    if (!channelLoading) {
+      setShowChannelOverlay(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowChannelOverlay(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [channelLoading]);
 
-        const channelMessages = await apiCache.getChannelMessages(channelId);
-
-        if (channelMessages && channelMessages.length > 0) {
-          // 转换时间戳
-          const messagesWithLocalTime = channelMessages.map((msg: ChatMessage) => ({
-            ...msg,
-            timestamp: convertUTCToLocal(msg.timestamp),
-          }));
-
-          // 首屏数据同时作为增量补拉的起点
-          messagesWithLocalTime.forEach((msg) =>
-            raiseMessageCursor(lastMessageIdRef.current, channelId, msg.message_id)
-          );
-
-          console.log(`频道 ${channelId} 消息加载完成: ${messagesWithLocalTime.length} 条`);
-          return messagesWithLocalTime;
-        }
-
-        return [];
-      } catch (error) {
-        console.error(`加载频道 ${channelId} 消息失败:`, error);
-        return null;
-      }
+  // 区分网络异常（无响应/超时）与服务端返回的错误
+  const notifyLoadFailure = useCallback(
+    (error?: unknown) => {
+      const status = getApiErrorStatus(error);
+      toast.error(
+        status ? t('messages.toasts.loadMessagesFailed') : t('messages.toasts.networkError')
+      );
     },
-    []
+    [t]
   );
+
+  // 频道消息加载：错误向上抛出，由调用方区分「网络异常 / 其他失败」并提示
+  const loadChannelMessages = useCallback(async (channelId: number): Promise<ChatMessage[]> => {
+    console.log(`开始加载频道 ${channelId} 的消息`);
+
+    const channelMessages = (await chatAPI.getChannelMessages(
+      channelId,
+      50,
+      0,
+      undefined,
+      15000
+    )) as ChatMessage[];
+
+    if (!Array.isArray(channelMessages) || channelMessages.length === 0) return [];
+
+    const messagesWithLocalTime = channelMessages.map((msg) => ({
+      ...msg,
+      timestamp: convertUTCToLocal(msg.timestamp),
+    }));
+
+    // 首屏数据同时作为增量补拉的起点
+    messagesWithLocalTime.forEach((msg) =>
+      raiseMessageCursor(lastMessageIdRef.current, channelId, msg.message_id)
+    );
+
+    console.log(`频道 ${channelId} 消息加载完成: ${messagesWithLocalTime.length} 条`);
+    return messagesWithLocalTime;
+  }, []);
 
   // 其他必要的refs
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -184,7 +205,13 @@ const MessagesPage: React.FC = () => {
     async (channelId: number): Promise<{ added: number; ok: boolean }> => {
       const since = lastMessageIdRef.current.get(channelId) ?? 0;
       try {
-        const incoming = (await chatAPI.getChannelMessages(channelId, 50, since, undefined, 10000)) as ChatMessage[];
+        const incoming = (await chatAPI.getChannelMessages(
+          channelId,
+          50,
+          since,
+          undefined,
+          10000
+        )) as ChatMessage[];
         if (!Array.isArray(incoming) || incoming.length === 0) return { added: 0, ok: true };
 
         const normalized = incoming.map((msg) => ({
@@ -729,6 +756,7 @@ const MessagesPage: React.FC = () => {
   // 选择频道，加载消息，并添加新消息
   const selectChannelAndAddMessage = async (inputChannel: ChatChannel, newMessage: ChatMessage) => {
     console.log('选择频道并添加消息:', inputChannel.name, '频道ID:', inputChannel.channel_id);
+    setChannelLoading(true);
     // 重置首次加载标记，用于滚动判断
     initialLoadRef.current = true;
     setSelectedChannel(inputChannel);
@@ -845,7 +873,7 @@ const MessagesPage: React.FC = () => {
       }
     } catch (error) {
       console.error('加载频道消息失败:', error);
-      toast.error(t('messages.toasts.loadMessagesFailed'));
+      notifyLoadFailure(error);
       // 即使加载失败，也要显示新消息
       setMessages((prev) => {
         const allMessages = [...prev];
@@ -883,6 +911,10 @@ const MessagesPage: React.FC = () => {
         }
       }
     }
+
+    if ((selectChannelAndAddMessage as TokenizedCallback).currentToken === requestToken) {
+      setChannelLoading(false);
+    }
   };
 
   // 选择频道并加载消息
@@ -897,6 +929,7 @@ const MessagesPage: React.FC = () => {
     );
     // 重置首次加载标记
     initialLoadRef.current = true;
+    setChannelLoading(true);
     setSelectedChannel(inputChannel);
     selectedChannelRef.current = inputChannel;
     // 记录请求 token 用于竞态
@@ -1030,7 +1063,7 @@ const MessagesPage: React.FC = () => {
       }
     } catch (error) {
       console.error('加载频道消息失败:', error);
-      toast.error(t('messages.toasts.loadMessagesFailed'));
+      notifyLoadFailure(error);
 
       // 即使加载失败，也要保留可能已经到达的消息
       setMessages((prev) => {
@@ -1051,6 +1084,10 @@ const MessagesPage: React.FC = () => {
           console.error('标记私聊通知已读失败(加载失败 selectChannel):', e);
         }
       }
+    }
+
+    if ((selectChannel as TokenizedCallback).currentToken === requestToken) {
+      setChannelLoading(false);
     }
   };
 
@@ -2533,7 +2570,7 @@ const MessagesPage: React.FC = () => {
       </AnimatePresence>
 
       {/* 主内容区域 */}
-      <div className="flex-1 flex flex-col h-[calc(100vh-8rem)] md:h-[calc(100vh-4rem)] max-h-[calc(100vh-8rem)] md:max-h-[calc(100vh-4rem)] overflow-hidden">
+      <div className="relative flex-1 flex flex-col h-[calc(100vh-8rem)] md:h-[calc(100vh-4rem)] max-h-[calc(100vh-8rem)] md:max-h-[calc(100vh-4rem)] overflow-hidden">
         {selectedChannel ? (
           <>
             {/* 聊天头部 */}
@@ -2610,6 +2647,9 @@ const MessagesPage: React.FC = () => {
                 maxLength={selectedChannel?.message_length_limit || 1000}
               />
             </div>
+
+            {/* 切换频道时的加载遮罩：覆盖消息列表与发送区，保留顶部频道信息 */}
+            {showChannelOverlay && <ChatLoadingOverlay className="inset-x-0 top-[66px] bottom-0" />}
           </>
         ) : (
           /* 未选择频道时的占位内容 */

@@ -20,6 +20,7 @@ export const messagesPage = {
       typing: 'Typing...',
       cannotSend: 'Unable to send messages',
       you: 'You',
+      loadingChannel: 'Loading channel...',
     },
     notifications: {
       markAllRead: 'Mark all as read',
@@ -103,6 +104,7 @@ export const messagesPage = {
     },
     toasts: {
       loadMessagesFailed: 'Failed to load messages',
+      networkError: 'Network error. Check your connection and try again.',
       sendMessageFailed: 'Failed to send message',
       noPrivateNotifications: 'No private notifications to process',
       processResult: 'Processed: {{success}} success, {{fail}} failure',
