@@ -261,7 +261,7 @@ const UserPreferencesSection: React.FC = () => {
               disabled={savingFields.has('beatmapset_card_size')}
               options={[
                 { value: 'normal', label: t('settings.preferences.beatmapset.normal') },
-                { value: 'large', label: t('settings.preferences.beatmapset.large') },
+                { value: 'extra', label: t('settings.preferences.beatmapset.extra') },
               ]}
             />
           </div>

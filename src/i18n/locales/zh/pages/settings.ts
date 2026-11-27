@@ -338,7 +338,7 @@ export const settingsPage = {
         cardSize: '卡片大小',
         cardSizeDescription: '谱面卡片显示大小',
         normal: '正常',
-        large: '大',
+        extra: '大',
         download: '默认谱面下载类型',
         downloadDescription: '谱面下载偏好',
         downloadAll: '包含视频（若可用）',

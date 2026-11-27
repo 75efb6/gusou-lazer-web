@@ -352,7 +352,7 @@ export const settingsPage = {
         cardSize: 'Card Size',
         cardSizeDescription: 'Beatmap card display size',
         normal: 'Normal',
-        large: 'Large',
+        extra: 'Large',
         download: 'Default Beatmap Download Type',
         downloadDescription: 'Beatmap download preference',
         downloadAll: 'with video if available',

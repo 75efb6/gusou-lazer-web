@@ -13,7 +13,7 @@ export interface SetDefaultModeResponse {
 }
 
 // Beatmapset card size options
-export type BeatmapsetCardSize = 'normal' | 'large';
+export type BeatmapsetCardSize = 'normal' | 'extra';
 
 // Beatmap download options
 export type BeatmapDownload = 'all' | 'no_video' | 'direct';
