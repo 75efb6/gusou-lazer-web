@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { notificationsAPI } from '../utils/api';
+import { API_BASE_URL } from '../utils/api/baseUrl';
 import { isRecord } from '../utils/typeGuards';
 import type {
   SocketMessage,
@@ -14,6 +15,34 @@ import { showCustomToast } from '../components/customToastUtils';
 let notificationIdCounter = 0;
 const generateUniqueNotificationId = (): number => {
   return Date.now() * 10000 + (++notificationIdCounter % 10000);
+};
+
+// 相对 endpoint 必须解析到 API 源，而不是页面源：
+// 前端与 API 可能不同域，用 window.location.host 会把 WebSocket 连到 Next 自己身上，
+// 浏览器里看着“已连接”，实际永远收不到任何推送。
+const buildWebSocketUrl = (endpoint: string, token: string): string => {
+  const separator = (value: string) => (value.includes('?') ? '&' : '?');
+
+  if (/^wss?:\/\//i.test(endpoint)) {
+    return `${endpoint}${separator(endpoint)}access_token=${encodeURIComponent(token)}`;
+  }
+
+  if (/^https?:\/\//i.test(endpoint)) {
+    const wsEndpoint = endpoint.replace(/^http/i, 'ws');
+    return `${wsEndpoint}${separator(wsEndpoint)}access_token=${encodeURIComponent(token)}`;
+  }
+
+  let origin: string;
+  try {
+    const base = new URL(API_BASE_URL, window.location.origin);
+    origin = base.protocol === 'https:' ? `wss://${base.host}` : `ws://${base.host}`;
+  } catch {
+    const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+    origin = `${protocol}${window.location.host}`;
+  }
+
+  const path = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  return `${origin}${path}${separator(path)}access_token=${encodeURIComponent(token)}`;
 };
 
 const toOptionalString = (value: unknown): string | undefined =>
@@ -706,15 +735,7 @@ export const useWebSocketNotifications = ({
       }
 
       // 确保endpoint是完整的WebSocket URL
-      let wsUrl: string;
-      if (endpoint.startsWith('ws://') || endpoint.startsWith('wss://')) {
-        wsUrl = `${endpoint}?access_token=${encodeURIComponent(token)}`;
-      } else {
-        // 如果是相对路径，构建完整的WebSocket URL
-        const baseUrl = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-        const host = window.location.host;
-        wsUrl = `${baseUrl}${host}${endpoint}?access_token=${encodeURIComponent(token)}`;
-      }
+      const wsUrl = buildWebSocketUrl(endpoint, token);
       const ws = new WebSocket(wsUrl);
       globalWsRef = ws;
 
