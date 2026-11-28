@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { FiPlus, FiEdit, FiEye } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
@@ -26,39 +26,67 @@ const TeamsPage: React.FC = () => {
   );
   const [isLoading, setIsLoading] = useState(false);
 
-  // 加载战队排行榜
-  const loadTeamRankings = async () => {
+  // 加载战队排行榜，使用 AbortController 丢弃过期响应
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const loadTeamRankings = useCallback(async () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
     setIsLoading(true);
     try {
       const response = await rankingsAPI.getTeamRankings(selectedMode, rankingType, currentPage);
-      setTeamRankings(response);
-    } catch (error) {
-      handleApiError(error);
-      console.error('加载战队排行榜失败:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
-  // 模式改变时重置分页
-  useEffect(() => {
+      if (!abortController.signal.aborted) {
+        setTeamRankings(response);
+      }
+    } catch (error) {
+      if (!abortController.signal.aborted) {
+        handleApiError(error);
+        console.error('加载战队排行榜失败:', error);
+      }
+    } finally {
+      if (!abortController.signal.aborted) {
+        setIsLoading(false);
+      }
+    }
+  }, [selectedMode, rankingType, currentPage]);
+
+  // 模式或排序改变时重置分页并回到顶部
+  const handleModeChange = (mode: GameMode) => {
+    setSelectedMode(mode);
     setCurrentPage(1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [selectedMode, rankingType]);
+  };
 
-  const skipInitialFetchRef = React.useRef(Boolean(initialRankings));
+  const handleRankingTypeChange = (type: RankingType) => {
+    setRankingType(type);
+    setCurrentPage(1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const skipInitialFetchRef = useRef(Boolean(initialRankings));
   useEffect(() => {
     if (skipInitialFetchRef.current) {
       skipInitialFetchRef.current = false;
       return;
     }
     loadTeamRankings();
-    // 滚动到顶部
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [currentPage]);
+
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, [loadTeamRankings]);
 
   const handlePageChange = (page: number) => {
     setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -114,7 +142,7 @@ const TeamsPage: React.FC = () => {
           <div className="bg-card rounded-lg shadow-sm border-card p-2">
             <GameModeSelector
               selectedMode={selectedMode}
-              onModeChange={setSelectedMode}
+              onModeChange={handleModeChange}
               variant="compact"
               className=""
             />
@@ -123,7 +151,7 @@ const TeamsPage: React.FC = () => {
           {/* 筛选选项 */}
           <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 xl:flex-1">
             <div className="w-full sm:w-48">
-              <RankingTypeSelector value={rankingType} onChange={setRankingType} />
+              <RankingTypeSelector value={rankingType} onChange={handleRankingTypeChange} />
             </div>
           </div>
         </div>
