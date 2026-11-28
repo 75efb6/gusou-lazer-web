@@ -65,11 +65,10 @@ export const messagesPage = {
         channels: '消息',
         notifications: '通知',
       },
-      filters: {
-        all: '全部',
-        private: '私聊',
-        team: '团队',
+      sections: {
         public: '公共',
+        team: '团队',
+        private: '私聊',
       },
       actions: {
         refreshChannels: '刷新频道',
@@ -86,6 +85,8 @@ export const messagesPage = {
       states: {
         loading: '加载中...',
         noChannels: '暂无频道',
+        noTeamChannels: '暂无团队频道',
+        noPrivateChannels: '暂无私聊',
         noNotifications: '暂无通知',
         loadingNotifications: '正在加载通知...',
       },
@@ -110,13 +111,14 @@ export const messagesPage = {
       sendMessageFailed: '发送消息失败',
       noPrivateNotifications: '没有需要处理的私聊通知',
       processResult: '处理完成：成功 {{success}} 个，失败 {{fail}} 个',
-      refreshChannelsSuccess: '频道列表已刷新，共 {{total}} 个频道，其中私聊 {{privateCount}} 个',
+      refreshChannelsSuccess: '频道列表已刷新，共 {{total}} 个频道',
       refreshFailed: '刷新失败',
       teamRequestMissingUser: '无法获取用户信息',
       teamRequestAcceptSuccess: '已接受加入请求',
       teamRequestRejectSuccess: '已拒绝加入请求',
       teamRequestActionFailed: '{{action}}请求失败',
       loadPrivateChannelFailed: '加载私聊频道失败',
+      channelNotFound: '找不到对应的频道',
     },
     notificationsPanel: {
       labels: {

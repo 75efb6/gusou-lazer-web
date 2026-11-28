@@ -3,6 +3,7 @@ import { FiChevronDown, FiUser } from 'react-icons/fi';
 import { GiCrown } from 'react-icons/gi';
 import { useTranslation } from 'react-i18next';
 import type { User } from '../../types';
+import { DEFAULT_AVATAR_URL } from '../../utils/avatar';
 
 interface MemberSelectorProps {
   value: number | null;
@@ -81,9 +82,13 @@ const MemberSelector: React.FC<MemberSelectorProps> = ({
             <>
               <div className="flex-shrink-0">
                 <img
-                  src={selectedMember.avatar_url || '/default-avatar.png'}
+                  src={selectedMember.avatar_url || DEFAULT_AVATAR_URL}
                   alt={selectedMember.username}
                   className="w-6 h-6 rounded-full"
+                  onError={(event) => {
+                    const img = event.currentTarget;
+                    if (!img.src.endsWith(DEFAULT_AVATAR_URL)) img.src = DEFAULT_AVATAR_URL;
+                  }}
                 />
               </div>
               <div className="flex flex-col items-start min-w-0">
@@ -160,9 +165,13 @@ const MemberSelector: React.FC<MemberSelectorProps> = ({
               >
                 <div className="flex-shrink-0">
                   <img
-                    src={member.avatar_url || '/default-avatar.png'}
+                    src={member.avatar_url || DEFAULT_AVATAR_URL}
                     alt={member.username}
                     className="w-6 h-6 rounded-full"
+                    onError={(event) => {
+                      const img = event.currentTarget;
+                      if (!img.src.endsWith(DEFAULT_AVATAR_URL)) img.src = DEFAULT_AVATAR_URL;
+                    }}
                   />
                 </div>
                 <div className="flex flex-col items-start min-w-0">

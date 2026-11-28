@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { userAPI } from '../utils/api';
+import { DEFAULT_AVATAR_URL } from '../utils/avatar';
 import { FiMessageCircle, FiUsers, FiBell, FiX } from 'react-icons/fi';
 
 interface CustomToastProps {
@@ -102,9 +103,14 @@ export const CustomToast: React.FC<CustomToastProps> = ({
             alt={displayUsername}
             className="w-12 h-12 rounded-lg object-cover border-2 border-gray-200 dark:border-gray-600"
             onError={(e) => {
-              // {t('common.avatarLoadFailed')}
-              e.currentTarget.style.display = 'none';
-              const iconContainer = e.currentTarget.nextElementSibling as HTMLElement;
+              const img = e.currentTarget;
+              // 自定义头像挂了先换默认头像，默认头像也挂了才退回类型图标
+              if (!img.src.endsWith(DEFAULT_AVATAR_URL)) {
+                img.src = DEFAULT_AVATAR_URL;
+                return;
+              }
+              img.style.display = 'none';
+              const iconContainer = img.nextElementSibling as HTMLElement;
               if (iconContainer) {
                 iconContainer.style.display = 'flex';
               }

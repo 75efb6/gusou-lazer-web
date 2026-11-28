@@ -72,7 +72,9 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
           `}
           >
             {message.is_action && <span className="opacity-75">* {message.sender?.username} </span>}
-            <span className="whitespace-pre-wrap break-words">{message.content}</span>
+            <span className="selectable-text whitespace-pre-wrap break-words">
+              {message.content}
+            </span>
           </div>
         </div>
       </div>

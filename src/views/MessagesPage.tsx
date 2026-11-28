@@ -1,30 +1,26 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Loader2 } from 'lucide-react';
-import {
-  FiMessageCircle,
-  FiBell,
-  FiChevronLeft,
-  FiX,
-  FiCheck,
-  FiPlus,
-  FiRefreshCw,
-} from 'react-icons/fi';
+import { useNavigate } from 'react-router-dom';
+import { Loader2, Plus, RefreshCw } from 'lucide-react';
+import { FiMessageCircle, FiBell, FiChevronLeft, FiX, FiCheck, FiRefreshCw } from 'react-icons/fi';
 import { useAuth } from '../hooks/useAuth';
 // 使用全局通知上下文，避免与 Navbar 各自实例不同步
 import { useNotificationContext } from '../contexts/useNotificationContext';
 import { useWebSocketNotifications } from '../hooks/useWebSocketNotifications';
-import { chatAPI, teamsAPI, userAPI } from '../utils/api';
+import { chatAPI, teamsAPI } from '../utils/api';
 import { apiCache } from '../utils/apiCache';
+import { DEFAULT_AVATAR_URL } from '../utils/avatar';
 import { useTranslation } from 'react-i18next';
 
 import MessageBubble from '../components/Chat/MessageBubble';
 import ChannelItem from '../components/Chat/ChannelItem';
+import ChannelSection from '../components/Chat/ChannelSection';
 import MessageInput from '../components/Chat/MessageInput';
 import NotificationCard from '../components/Notification/NotificationCard';
 import ChatLoadingOverlay from '../components/Chat/ChatLoadingOverlay';
 import PrivateMessageModal from '../components/Chat/PrivateMessageModal';
 import type { ChatChannel, ChatMessage, APINotification } from '../types';
+import { getNotificationAction } from '../utils/notificationText';
 import { getApiErrorStatus } from '../utils/typeGuards';
 import toast from 'react-hot-toast';
 
@@ -64,6 +60,43 @@ const mergeChannelMetadata = (
 // 这样即使后台标签被浏览器节流掉一拍也不会掉出接收者集合。
 const CHAT_ACK_INTERVAL_MS = 20000;
 
+/** 侧栏每节内部的顺序：最近活跃的在前，其次按名字 */
+const sortChannels = (list: ChatChannel[]): ChatChannel[] =>
+  [...list].sort((a, b) => {
+    const byActivity = (b.last_message_id ?? 0) - (a.last_message_id ?? 0);
+    return byActivity !== 0 ? byActivity : a.name.localeCompare(b.name);
+  });
+
+/**
+ * 频道列表由两个接口拼出来：
+ * - `GET /chat/presence`：用户参与的全部频道（公有 + 团队 + 私聊），带最近消息
+ * - `GET /chat/channels`：全部公有频道（含未加入的），只用来补齐列表
+ *
+ * 私聊/团队**只有** presence 会给，`/chat/channels` 在任何情况下都不会返回它们。
+ */
+const mergeChannelSources = (
+  presence: ChatChannel[] | null,
+  publicChannels: ChatChannel[] | null
+): ChatChannel[] => {
+  const byId = new Map<number, ChatChannel>();
+
+  (publicChannels ?? []).forEach((channel) => {
+    if (typeof channel?.channel_id === 'number') byId.set(channel.channel_id, channel);
+  });
+
+  (presence ?? []).forEach((channel) => {
+    if (typeof channel?.channel_id !== 'number') return;
+    const existing = byId.get(channel.channel_id);
+    byId.set(channel.channel_id, {
+      ...existing,
+      ...channel,
+      recent_messages: channel.recent_messages ?? existing?.recent_messages ?? [],
+    });
+  });
+
+  return sortChannels([...byId.values()]);
+};
+
 // 记录每个频道已见的最大消息 ID，作为增量补拉的游标（重连/切后台/轮询都依赖它）
 const raiseMessageCursor = (store: Map<number, number>, channelId: number, messageId: number) => {
   if (!Number.isFinite(channelId) || !Number.isFinite(messageId) || messageId <= 0) return;
@@ -71,10 +104,11 @@ const raiseMessageCursor = (store: Map<number, number>, channelId: number, messa
 };
 
 type ActiveTab = 'channels' | 'notifications';
-type ChannelFilter = 'all' | 'private' | 'team' | 'public';
+type ChannelSectionKey = 'public' | 'team' | 'private';
 
 const MessagesPage: React.FC = () => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>('channels');
   const [channels, _setChannels] = useState<ChatChannel[]>([]);
@@ -86,10 +120,16 @@ const MessagesPage: React.FC = () => {
   const lastMessageIdRef = useRef<Map<number, number>>(new Map());
   // WebSocket 连接状态的前一帧，用于识别「重连成功」这一跳变
   const prevChatConnectedRef = useRef<boolean>(false);
-  const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all');
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshingChannels, setIsRefreshingChannels] = useState(false);
   // 手动刷新通知的进行中标记（与首次加载区分，避免按钮一进页面就显示“刷新中”）
   const [isRefreshingNotifications, setIsRefreshingNotifications] = useState(false);
+  // 三节的展开状态：默认全开，收起只影响当前会话
+  const [collapsedSections, setCollapsedSections] = useState<Record<ChannelSectionKey, boolean>>({
+    public: false,
+    team: false,
+    private: false,
+  });
   const [isMobile, setIsMobile] = useState(false);
   const [showSidebar, setShowSidebar] = useState(true);
   const [showNewPMModal, setShowNewPMModal] = useState(false);
@@ -165,6 +205,79 @@ const MessagesPage: React.FC = () => {
     },
     []
   );
+
+  // 把频道插入/更新到列表（同 id 覆盖元数据，但保留前端维护的私有字段）
+  const upsertChannels = useCallback(
+    (incoming: ChatChannel[]) => {
+      if (incoming.length === 0) return;
+      setChannels((prev) => {
+        const byId = new Map<number, ChatChannel>();
+        prev.forEach((channel) => byId.set(channel.channel_id, channel));
+        incoming.forEach((channel) => {
+          if (typeof channel?.channel_id !== 'number') return;
+          const existing = byId.get(channel.channel_id);
+          byId.set(
+            channel.channel_id,
+            existing ? { ...existing, ...mergeChannelMetadata(existing, channel) } : channel
+          );
+        });
+        return sortChannels([...byId.values()]);
+      });
+    },
+    [setChannels]
+  );
+
+  /**
+   * 拉一次完整频道快照。
+   *
+   * `GET /chat/channels` 只返回公有频道（realtime 的实现如此），私聊和团队频道
+   * 只能从 presence 拿到；所以这里必须以 presence 为主、公有列表为辅。
+   */
+  const loadChannelSnapshot = useCallback(async (): Promise<ChatChannel[]> => {
+    const [presence, publicChannels] = await Promise.all([
+      chatAPI.getPresence(15000).catch((error) => {
+        console.warn('获取频道 presence 失败:', error);
+        return null;
+      }),
+      chatAPI.getChannels().catch((error) => {
+        console.warn('获取公有频道列表失败:', error);
+        return null;
+      }),
+    ]);
+
+    const merged = mergeChannelSources(presence, publicChannels);
+    if (merged.length === 0) return merged;
+
+    // 私聊频道补齐对方头像/昵称；presence 的 name 已经是对方用户名
+    const pmTargets = merged
+      .filter((channel) => channel.type === 'PM')
+      .map((channel) => channel.users?.find((id) => id !== user?.id))
+      .filter((id): id is number => typeof id === 'number' && id > 0);
+
+    if (pmTargets.length === 0) return merged;
+
+    const profiles = await apiCache
+      .getUsers([...new Set(pmTargets)])
+      .catch(() => new Map<number, never>());
+
+    return merged.map((channel) => {
+      if (channel.type !== 'PM') return channel;
+      const targetId = channel.users?.find((id) => id !== user?.id);
+      const info = targetId ? profiles.get(targetId) : undefined;
+      if (!info) return channel;
+
+      return {
+        ...channel,
+        name: info.username || channel.name,
+        user_info: {
+          id: info.id,
+          username: info.username,
+          avatar_url: info.avatar_url || DEFAULT_AVATAR_URL,
+          cover_url: info.cover_url || info.cover?.url || '',
+        },
+      };
+    });
+  }, [user?.id]);
 
   // 更新频道已读状态
   const updateChannelReadStatus = useCallback((channelId: number, messageId: number) => {
@@ -260,43 +373,55 @@ const MessagesPage: React.FC = () => {
   // 一次请求拿到所有已加入频道的游标（与 lazer 的 GetUpdatesRequest 同源）。
   // 仅靠推送时，同账号多端登录会让网页 socket 被顶掉且不触发 onclose，
   // 非当前频道的新消息就完全感知不到；这里用它补齐侧栏未读。
+  //
+  // 这个接口返回的是「用户参与的全部频道」（含私聊/团队），所以它同时是
+  // 侧栏的数据补充来源：本地没有的频道要 upsert 进来（首屏之前只有公有频道）。
   const syncChannelPresence = useCallback(async (): Promise<boolean> => {
     try {
       const updates = await chatAPI.getChannelUpdates();
       const presence = updates?.presence;
       if (!Array.isArray(presence) || presence.length === 0) return true;
 
-      const byId = new Map<number, ChatChannel>();
-      presence.forEach((channel) => {
-        if (typeof channel?.channel_id === 'number') byId.set(channel.channel_id, channel);
-      });
-      if (byId.size === 0) return true;
+      setChannels((prev) => {
+        const byId = new Map<number, ChatChannel>();
+        prev.forEach((channel) => byId.set(channel.channel_id, channel));
 
-      setChannels((prev) =>
-        prev.map((channel) => {
-          const serverChannel = byId.get(channel.channel_id);
-          if (!serverChannel) return channel;
+        let changed = false;
+        presence.forEach((serverChannel) => {
+          if (typeof serverChannel?.channel_id !== 'number') return;
+          const local = byId.get(serverChannel.channel_id);
+
+          if (!local) {
+            // 本地没有 → 这是从另一个客户端（lazer）新建的私聊/团队频道
+            byId.set(serverChannel.channel_id, serverChannel);
+            changed = true;
+            return;
+          }
 
           // 游标只前进不后退：本地已收到更新的消息时，服务端快照可能更旧
-          const localLast = channel.last_message_id ?? 0;
+          const localLast = local.last_message_id ?? 0;
           const serverLast = serverChannel.last_message_id ?? 0;
           const lastMessageId = Math.max(localLast, serverLast);
-          if (lastMessageId === localLast && channel.last_read_id !== undefined) return channel;
+          const lastReadId = Math.max(local.last_read_id ?? 0, serverChannel.last_read_id ?? 0);
+          if (lastMessageId === localLast && lastReadId === (local.last_read_id ?? 0)) return;
 
-          return {
-            ...channel,
+          byId.set(serverChannel.channel_id, {
+            ...local,
             last_message_id: lastMessageId,
-            last_read_id: channel.last_read_id ?? serverChannel.last_read_id ?? 0,
-          };
-        })
-      );
+            last_read_id: lastReadId,
+          });
+          changed = true;
+        });
+
+        return changed ? sortChannels([...byId.values()]) : prev;
+      });
 
       return true;
     } catch (error) {
       console.warn('同步频道 presence 失败:', error);
       return false;
     }
-  }, []);
+  }, [setChannels]);
 
   // 使用通知系统
   const {
@@ -592,115 +717,37 @@ const MessagesPage: React.FC = () => {
   useEffect(() => {
     if (!isAuthenticated) return;
 
+    let cancelled = false;
+
     const loadChannels = async () => {
       try {
         setIsLoading(true);
-        console.log('开始加载频道列表');
-        const channelsData = await apiCache.getChannels();
-        console.log('原始频道数据:', channelsData);
+        const list = await loadChannelSnapshot();
+        if (cancelled) return;
 
-        // 检查私聊频道
-        const pmChannels = (channelsData || []).filter((ch: ChatChannel) => ch.type === 'PM');
-        console.log('私聊频道数量:', pmChannels.length);
-        if (pmChannels.length > 0) {
-          console.log(
-            '私聊频道详情:',
-            pmChannels.map((ch: ChatChannel) => ({
-              id: ch.channel_id,
-              name: ch.name,
-              type: ch.type,
-              users: ch.users,
-            }))
+        setChannels(list);
+
+        // 没有选中频道时优先选官方频道，其次列表第一个
+        if (!selectedChannelRef.current && list.length > 0) {
+          const osuChannel = list.find(
+            (ch) => ch.type === 'PUBLIC' && ch.name.toLowerCase().includes('osu')
           );
-        }
-
-        // 为私聊频道获取用户信息
-        const channelsWithUserInfo = await Promise.all(
-          (channelsData || []).map(async (channel: ChatChannel) => {
-            if (channel.type === 'PM' && channel.users.length > 0) {
-              try {
-                // 获取私聊对象的用户ID
-                const targetUserId = channel.users.find((id) => id !== user?.id);
-                if (targetUserId) {
-                  console.log('为私聊频道获取用户信息:', targetUserId);
-
-                  const userInfo = await apiCache.getUser(targetUserId);
-
-                  if (userInfo) {
-                    return {
-                      ...channel,
-                      name: `私聊: ${userInfo.username}`,
-                      user_info: {
-                        id: userInfo.id,
-                        username: userInfo.username,
-                        avatar_url: userInfo.avatar_url || userAPI.getAvatarUrl(userInfo.id),
-                        cover_url: userInfo.cover_url || userInfo.cover?.url || '',
-                      },
-                    };
-                  }
-                }
-              } catch (error) {
-                console.error('获取用户信息失败:', error);
-              }
-            }
-            return channel;
-          })
-        );
-
-        // 过滤并排序频道：倒序排列，频道在前，最下面是第一个
-        const sortedChannels = channelsWithUserInfo.sort((a: ChatChannel, b: ChatChannel) => {
-          // 优先级：公共频道 > 私聊 > 团队 > 私有
-          const typeOrder: Record<string, number> = { PUBLIC: 0, PM: 1, TEAM: 2, PRIVATE: 3 };
-          const aOrder = typeOrder[a.type] || 4;
-          const bOrder = typeOrder[b.type] || 4;
-
-          if (aOrder !== bOrder) {
-            // 倒序排列：较大的 order 值在前
-            return bOrder - aOrder;
-          }
-
-          // 同类型内按名称倒序排列
-          return b.name.localeCompare(a.name);
-        });
-
-        console.log(
-          '排序后的频道列表:',
-          sortedChannels.map((ch: ChatChannel) => ({
-            id: ch.channel_id,
-            name: ch.name,
-            type: ch.type,
-          }))
-        );
-        setChannels(sortedChannels);
-
-        // 清理重复的私聊频道
-        setTimeout(() => {
-          cleanupDuplicatePrivateChannels();
-        }, 100);
-
-        // 如果没有选中频道且有可用频道，优先选择官方频道
-        if (!selectedChannel && sortedChannels.length > 0) {
-          // 查找官方频道
-          const osuChannel = sortedChannels.find(
-            (ch) =>
-              ch.name.toLowerCase().includes('osu') ||
-              ch.name.toLowerCase().includes('#osu') ||
-              ch.name === 'osu!'
-          );
-
-          const channelToSelect = osuChannel || sortedChannels[0];
-          console.log('自动选择频道:', channelToSelect.name, '类型:', channelToSelect.type);
-          selectChannel(channelToSelect);
+          const channelToSelect = osuChannel || list[0];
+          void selectChannel(channelToSelect);
         }
       } catch (error) {
         console.error('加载频道失败:', error);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
-    loadChannels();
-  }, [isAuthenticated]);
+    void loadChannels();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, loadChannelSnapshot, setChannels]);
 
   // 同步selectedChannel状态到ref
   useEffect(() => {
@@ -729,7 +776,7 @@ const MessagesPage: React.FC = () => {
           if (!processedObjectIds.has(objectKey)) {
             console.log('处理私聊通知:', notification.id, objectKey, notification.details.title);
             processedObjectIds.add(objectKey);
-            handlePrivateMessageNotification(notification);
+            void ensureChannelFromNotification(notification);
 
             // 自动标记已存在的私聊消息为已读
             autoMarkPrivateMessagesAsRead(notification);
@@ -753,29 +800,43 @@ const MessagesPage: React.FC = () => {
     };
   }, []);
 
-  // 过滤频道
-  const filteredChannels = channels.filter((channel) => {
-    switch (channelFilter) {
-      case 'private':
-        return channel.type === 'PM';
-      case 'team':
-        return channel.type === 'TEAM';
-      case 'public':
-        return channel.type === 'PUBLIC';
-      default:
-        return true;
-    }
-  });
+  const channelGroups = React.useMemo(() => {
+    const publicChannels: ChatChannel[] = [];
+    const teamChannels: ChatChannel[] = [];
+    const privateChannels: ChatChannel[] = [];
 
-  const filterOptions = React.useMemo(
-    () => [
-      { key: 'all' as const, label: t('messages.sidebar.filters.all') },
-      { key: 'private' as const, label: t('messages.sidebar.filters.private') },
-      { key: 'team' as const, label: t('messages.sidebar.filters.team') },
-      { key: 'public' as const, label: t('messages.sidebar.filters.public') },
-    ],
-    [t]
-  );
+    channels.forEach((channel) => {
+      if (channel.type === 'PM') privateChannels.push(channel);
+      else if (channel.type === 'TEAM') teamChannels.push(channel);
+      else publicChannels.push(channel);
+    });
+
+    return {
+      public: sortChannels(publicChannels),
+      team: sortChannels(teamChannels),
+      private: sortChannels(privateChannels),
+    };
+  }, [channels]);
+
+  const toggleSection = useCallback((key: ChannelSectionKey) => {
+    setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
+  // 手动刷新：presence + 公有列表全量重取，私有频道也一起回来
+  const refreshChannels = useCallback(async () => {
+    if (isRefreshingChannels) return;
+    setIsRefreshingChannels(true);
+    try {
+      const list = await loadChannelSnapshot();
+      setChannels(list);
+      toast.success(t('messages.toasts.refreshChannelsSuccess', { total: list.length }));
+    } catch (error) {
+      console.error('手动刷新频道列表失败:', error);
+      toast.error(t('messages.toasts.refreshFailed'));
+    } finally {
+      setIsRefreshingChannels(false);
+    }
+  }, [isRefreshingChannels, loadChannelSnapshot, setChannels, t]);
 
   // 进入频道前同步服务端状态：显式加入频道（后端只向频道成员广播实时消息），
   // 并用详情接口补全列表接口缺失的 current_user_attributes 等字段
@@ -1035,11 +1096,11 @@ const MessagesPage: React.FC = () => {
                 if (ch.channel_id === channel.channel_id) {
                   return {
                     ...ch,
-                    name: `私聊: ${userInfo.username}`,
+                    name: userInfo.username,
                     user_info: {
                       id: userInfo.id,
                       username: userInfo.username,
-                      avatar_url: userInfo.avatar_url || userAPI.getAvatarUrl(userInfo.id),
+                      avatar_url: userInfo.avatar_url || DEFAULT_AVATAR_URL,
                       cover_url: userInfo.cover_url || userInfo.cover?.url || '',
                     },
                   };
@@ -1445,6 +1506,54 @@ const MessagesPage: React.FC = () => {
   }, [messages, selectedChannel, throttledMarkAsRead]);
 
   // 处理通知标记已读并跳转到聊天
+  /** 打开通知指向的频道：本地有就直接切，没有就用详情接口补一次（私聊可能在别的客户端才建过） */
+  const openNotificationChannel = useCallback(
+    async (channelId: number) => {
+      setActiveTab('channels');
+
+      const local = channelsRef.current.find((channel) => channel.channel_id === channelId);
+      if (local) {
+        await selectChannel(local);
+        return;
+      }
+
+      try {
+        const detail = await chatAPI.getChannelDetail(channelId);
+        const channel = detail?.channel;
+        if (!channel) throw new Error('channel missing in response');
+
+        upsertChannels([channel]);
+        await selectChannel(channel);
+      } catch (error) {
+        console.warn(`打开通知频道 ${channelId} 失败:`, error);
+        toast.error(t('messages.toasts.channelNotFound'));
+      }
+    },
+    [t, upsertChannels]
+  );
+
+  // 点击通知卡片：成就 → osekai 奖牌页；团队申请 → 团队页；频道类 → 对应频道
+  const activateNotification = useCallback(
+    async (notification: APINotification) => {
+      const action = getNotificationAction(notification);
+
+      switch (action.kind) {
+        case 'channel':
+          await openNotificationChannel(action.channelId);
+          break;
+        case 'team':
+          navigate(`/teams/${action.teamId}`);
+          break;
+        case 'achievement':
+          window.open(action.url, '_blank', 'noopener,noreferrer');
+          break;
+        default:
+          break;
+      }
+    },
+    [navigate, openNotificationChannel]
+  );
+
   const handleNotificationMarkAsRead = useCallback(
     async (notification: (typeof notifications)[0]) => {
       try {
@@ -1454,40 +1563,21 @@ const MessagesPage: React.FC = () => {
         await markAsRead(notification.id);
 
         // 如果是频道消息通知，跳转到对应聊天
-        if (notification.name === 'channel_message') {
-          const channelId = parseInt(notification.object_id);
+        const action = getNotificationAction(notification);
+        if (action.kind === 'channel') {
+          console.log(`跳转到频道 ${action.channelId}`);
+          await openNotificationChannel(action.channelId);
 
-          // 查找对应的频道
-          const targetChannel = channels.find((channel) => channel.channel_id === channelId);
-
-          if (targetChannel) {
-            console.log(`跳转到频道: ${targetChannel.name} (${channelId})`);
-            setSelectedChannel(targetChannel);
-            if (isMobile) {
-              setShowSidebar(false); // 在移动端关闭侧边栏
-            }
-
-            // 可选：延迟删除通知，确保用户看到跳转效果
-            setTimeout(() => {
-              removeNotificationByObject(notification.object_id, notification.object_type);
-            }, 500);
-          } else {
-            console.log(`未找到频道ID为 ${channelId} 的频道`);
-          }
+          // 可选：延迟删除通知，确保用户看到跳转效果
+          setTimeout(() => {
+            void removeNotificationByObject(notification.object_id, notification.object_type);
+          }, 500);
         }
       } catch (error) {
         console.error('处理通知标记已读失败:', error);
       }
     },
-    [
-      markAsRead,
-      channels,
-      removeNotificationByObject,
-      setSelectedChannel,
-      setShowSidebar,
-      isMobile,
-      notifications,
-    ]
+    [markAsRead, openNotificationChannel, removeNotificationByObject]
   );
 
   // 监控未读计数变化
@@ -1522,197 +1612,24 @@ const MessagesPage: React.FC = () => {
     }
   }, [notifications]);
 
-  // 清理重复的私聊频道
-  const cleanupDuplicatePrivateChannels = () => {
-    setChannels((prev) => {
-      const uniqueChannels: ChatChannel[] = [];
-      const seenUserPairs = new Set<string>();
+  // 收到私聊通知时立刻把频道补进侧栏，不必等 10s 的 presence 轮询。
+  // 频道数据以详情接口为准：通知里只有零散字段，早期版本用它拼出来的假频道
+  // 标题是「私聊: xxx」、游标恒为 0，还会和 presence 拉回的真实频道并存。
+  const ensureChannelFromNotification = useCallback(
+    async (notification: APINotification) => {
+      const channelId = Number(notification.object_id);
+      if (!Number.isFinite(channelId) || channelId <= 0) return;
+      if (channelsRef.current.some((channel) => channel.channel_id === channelId)) return;
 
-      prev.forEach((channel) => {
-        if (channel.type === 'PM') {
-          // 对于私聊频道，检查用户组合是否重复
-          const currentUserId = user?.id || 0;
-          const otherUsers = channel.users.filter((id) => id !== currentUserId);
-
-          if (otherUsers.length > 0) {
-            // 创建用户组合的唯一标识
-            const userPairKey = otherUsers.sort().join(',');
-            const fullPairKey = `${currentUserId}-${userPairKey}`;
-
-            if (!seenUserPairs.has(fullPairKey)) {
-              seenUserPairs.add(fullPairKey);
-              uniqueChannels.push(channel);
-            } else {
-              console.log('移除重复的私聊频道:', channel.name);
-            }
-          } else {
-            // 如果没有其他用户，保留频道
-            uniqueChannels.push(channel);
-          }
-        } else {
-          // 非私聊频道直接保留
-          uniqueChannels.push(channel);
-        }
-      });
-
-      console.log('清理后的频道数量:', uniqueChannels.length, '原始数量:', prev.length);
-      return uniqueChannels;
-    });
-  };
-
-  // 处理私聊通知，创建对应的私聊频道
-  const handlePrivateMessageNotification = async (notification: APINotification) => {
-    if (notification.name === 'channel_message' && notification.details?.type === 'pm') {
       try {
-        console.log('检测到私聊消息通知，尝试创建私聊频道:', notification);
-
-        // 从通知中获取用户信息
-        const sourceUserId = notification.source_user_id;
-
-        if (!sourceUserId) {
-          console.log('通知中缺少源用户ID，跳过处理');
-          return;
-        }
-
-        // 检查是否已经存在对应的私聊频道（通过用户ID去重）
-        const existingChannel = channels.find((ch) => {
-          if (ch.type !== 'PM') return false;
-
-          // 检查频道是否包含当前用户和目标用户
-          const hasCurrentUser = ch.users.includes(user?.id || 0);
-          const hasTargetUser = ch.users.includes(sourceUserId);
-
-          return hasCurrentUser && hasTargetUser;
-        });
-
-        if (existingChannel) {
-          console.log('私聊频道已存在，跳过创建:', existingChannel.name);
-          return;
-        }
-
-        console.log('未找到现有私聊频道，获取用户信息并创建新的私聊频道');
-
-        // 获取用户详细信息
-        let userName = (notification.details.title as string) || '未知用户';
-        let userAvatarUrl = '';
-        let userCoverUrl = '';
-
-        try {
-          // 检查缓存
-          const userInfo = await apiCache.getUser(sourceUserId);
-
-          if (userInfo) {
-            console.log('获取到用户信息:', userInfo);
-            userName = userInfo.username || userName;
-            userAvatarUrl = userInfo.avatar_url || userAPI.getAvatarUrl(sourceUserId);
-            userCoverUrl = userInfo.cover_url || userInfo.cover?.url || '';
-          }
-        } catch (error) {
-          console.error('获取用户信息失败，使用默认值:', error);
-          userAvatarUrl = userAPI.getAvatarUrl(sourceUserId);
-        }
-
-        // 创建新的私聊频道对象
-        const newPrivateChannel: ChatChannel = {
-          channel_id: parseInt(notification.object_id.toString()), // 转换为数字
-          name: `私聊: ${userName}`,
-          description: `与 ${userName} 的私聊`,
-          type: 'PM',
-          moderated: false,
-          users: [user?.id || 0, sourceUserId],
-          current_user_attributes: {
-            can_message: true,
-            can_message_error: undefined,
-            last_read_id: 0,
-          },
-          last_read_id: 0,
-          last_message_id: 0,
-          recent_messages: [],
-          message_length_limit: 1000,
-          // 添加用户信息到频道对象中以便显示
-          user_info: {
-            id: sourceUserId,
-            username: userName,
-            avatar_url: userAvatarUrl,
-            cover_url: userCoverUrl,
-          },
-        };
-
-        console.log('创建新的私聊频道对象:', newPrivateChannel);
-
-        // 添加到频道列表，确保不重复
-        setChannels((prev) => {
-          // 再次检查是否已经存在相同的私聊频道（防止竞态条件）
-          const isDuplicate = prev.some((ch) => {
-            if (ch.type !== 'PM') return false;
-
-            // 检查是否包含相同的用户组合
-            const hasCurrentUser = ch.users.includes(user?.id || 0);
-            const hasTargetUser = ch.users.includes(sourceUserId);
-
-            return hasCurrentUser && hasTargetUser;
-          });
-
-          if (isDuplicate) {
-            console.log('检测到重复的私聊频道，跳过添加');
-            return prev;
-          }
-
-          console.log('添加新的私聊频道到列表');
-          const newChannels = [...prev, newPrivateChannel];
-
-          // 重新排序：倒序排列，频道在前，最下面是第一个
-          return newChannels.sort((a: ChatChannel, b: ChatChannel) => {
-            // 优先级：公共频道 > 私聊 > 团队 > 私有
-            const typeOrder: Record<string, number> = { PUBLIC: 0, PM: 1, TEAM: 2, PRIVATE: 3 };
-            const aOrder = typeOrder[a.type] || 4;
-            const bOrder = typeOrder[b.type] || 4;
-
-            if (aOrder !== bOrder) {
-              // 倒序排列：较大的 order 值在前
-              return bOrder - aOrder;
-            }
-
-            // 同类型内按名称倒序排列
-            return b.name.localeCompare(a.name);
-          });
-        });
-
-        //console.log('私聊频道已添加到列表');
-        //toast.success(`发现新的私聊: ${userName}`);
-
-        // 从通知中提取消息内容并创建聊天消息对象
-        const messageContent = notification.details?.title as string;
-        if (messageContent) {
-          console.log('从通知中提取消息内容，准备添加到聊天列表:', messageContent);
-
-          // 创建一个临时的消息对象（基于通知信息）
-          const chatMessage: ChatMessage = {
-            message_id: Date.now() + Math.random(), // 生成临时的唯一消息ID
-            channel_id: parseInt(notification.object_id.toString()),
-            content: messageContent,
-            timestamp: notification.created_at,
-            sender_id: sourceUserId,
-            is_action: false,
-            // sender 是可选的，暂不提供完整的 User 对象
-          };
-
-          console.log('创建的临时聊天消息对象:', chatMessage);
-
-          // 如果当前没有选中频道，或者选中的频道就是这个私聊频道，则添加消息
-          const currentChannel = selectedChannelRef.current;
-          if (!currentChannel || currentChannel.channel_id === newPrivateChannel.channel_id) {
-            console.log('将从通知提取的消息添加到当前聊天列表');
-            addMessageToList(chatMessage, 'websocket');
-          } else {
-            console.log('当前选中的不是对应私聊频道，消息暂不显示');
-          }
-        }
+        const detail = await chatAPI.getChannelDetail(channelId);
+        if (detail?.channel) upsertChannels([detail.channel]);
       } catch (error) {
-        console.error('处理私聊通知失败:', error);
+        console.warn(`通知里的频道 ${channelId} 暂时取不到详情:`, error);
       }
-    }
-  };
+    },
+    [upsertChannels]
+  );
 
   // 自动标记私聊消息为已读
   const autoMarkPrivateMessagesAsRead = async (notification: APINotification) => {
@@ -2019,10 +1936,12 @@ const MessagesPage: React.FC = () => {
     return uniqueNotifications;
   };
 
-  // 辅助函数：从apiCache获取用户信息
-  const getUserInfoFromCache = useCallback((userId: number): { username: string } | null => {
-    return apiCache.getCachedUser(userId);
-  }, []);
+  // 辅助函数：从apiCache获取用户信息（通知来源的头像也走这里，服务端自带默认头像 URL）
+  const getUserInfoFromCache = useCallback(
+    (userId: number): { username: string; avatar_url?: string } | null =>
+      apiCache.getCachedUser(userId),
+    []
+  );
 
   // 处理团队请求
   const handleTeamRequest = async (notification: APINotification, action: 'accept' | 'reject') => {
@@ -2072,353 +1991,289 @@ const MessagesPage: React.FC = () => {
   }
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] md:h-[calc(100vh-4rem)] max-h-[calc(100vh-8rem)] md:max-h-[calc(100vh-4rem)] overflow-hidden bg-gray-50 dark:bg-gray-900">
-      {/* 侧边栏 */}
-      <AnimatePresence>
-        {showSidebar && (
-          <motion.div
-            initial={{ x: isMobile ? -320 : 0, opacity: isMobile ? 0 : 1 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: isMobile ? -320 : 0, opacity: isMobile ? 0 : 1 }}
-            transition={{ duration: 0.3 }}
-            className={`
-              ${isMobile ? 'fixed inset-y-0 left-0 z-50' : 'relative'}
-              w-80 bg-card border-r border-card
-              flex flex-col ${isMobile ? 'h-screen max-h-screen' : 'h-[calc(100vh-4rem)] max-h-[calc(100vh-4rem)]'}
-            `}
-          >
-            {/* 侧边栏头部 */}
-            <div className="p-4 border-b border-card">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center space-x-3">
-                  <h1 className="text-xl font-bold text-gray-900 dark:text-white">
+    <div className="flex min-h-[calc(100vh-56px)] items-center justify-center px-4 py-6 md:min-h-[calc(100vh-80px)] lg:px-6">
+      <div className="flex h-[calc(100dvh-9.5rem)] max-h-[860px] min-h-[520px] w-full max-w-7xl overflow-hidden rounded-xl border border-card bg-card shadow-sm">
+        {/* 侧边栏 */}
+        <AnimatePresence>
+          {showSidebar && (
+            <motion.aside
+              initial={{ x: isMobile ? -320 : 0, opacity: isMobile ? 0 : 1 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: isMobile ? -320 : 0, opacity: isMobile ? 0 : 1 }}
+              transition={{ duration: 0.25 }}
+              className={`flex w-80 flex-shrink-0 flex-col border-r border-card bg-card ${
+                isMobile ? 'fixed inset-y-0 left-0 z-50 h-screen' : 'relative h-full'
+              }`}
+            >
+              {/* 侧边栏头部 */}
+              <div className="border-b border-card px-3 py-3">
+                <div className="mb-3 flex items-center justify-between">
+                  <h1 className="text-lg font-bold text-gray-900 dark:text-white">
                     {t('messages.sidebar.title')}
                   </h1>
-                  {/* WebSocket连接状态 */}
-                  {/* <div className="flex items-center space-x-1">
-                    <div className={`w-2 h-2 rounded-full ${chatConnected ? 'bg-green-500' : 'bg-red-500'}`} />
-                  </div> */}
-                </div>
-                {isMobile && (
-                  <button
-                    onClick={() => setShowSidebar(false)}
-                    aria-label={t('common.close')}
-                    className="p-2 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                  >
-                    <FiX size={20} />
-                  </button>
-                )}
-              </div>
-
-              {/* 标签页切换 */}
-              <div className="flex space-x-1 bg-gray-100 dark:bg-gray-700 p-1 rounded-lg">
-                <button
-                  onClick={() => setActiveTab('channels')}
-                  className={`
-                    flex-1 flex items-center justify-center space-x-2 py-2 px-3 rounded-md text-sm font-medium
-                    transition-all duration-200
-                    ${
-                      activeTab === 'channels'
-                        ? 'bg-white dark:bg-gray-600 text-osu-pink shadow-sm'
-                        : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
-                    }
-                  `}
-                >
-                  <FiMessageCircle size={16} />
-                  <span>{t('messages.sidebar.tabs.channels')}</span>
-                </button>
-                <button
-                  onClick={() => setActiveTab('notifications')}
-                  className={`
-                    flex-1 flex items-center justify-center space-x-2 py-2 px-3 rounded-md text-sm font-medium
-                    transition-all duration-200 relative
-                    ${
-                      activeTab === 'notifications'
-                        ? 'bg-white dark:bg-gray-600 text-osu-pink shadow-sm'
-                        : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
-                    }
-                  `}
-                >
-                  <FiBell size={16} />
-                  <span>{t('messages.sidebar.tabs.notifications')}</span>
-                  {unreadCount.total > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center">
-                      {unreadCount.total > 99 ? '99+' : unreadCount.total}
-                    </span>
+                  {isMobile && (
+                    <button
+                      onClick={() => setShowSidebar(false)}
+                      aria-label={t('common.close')}
+                      className="rounded-md p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                    >
+                      <FiX size={18} />
+                    </button>
                   )}
-                </button>
-              </div>
-            </div>
+                </div>
 
-            {/* 内容区域 */}
-            <div className="flex-1 overflow-hidden">
-              {activeTab === 'channels' ? (
-                <div className="h-full flex flex-col">
-                  {/* 频道过滤器和新建按钮 */}
-                  <div className="p-4 border-b border-card space-y-3">
-                    <div className="grid grid-cols-2 gap-1 text-xs">
-                      {filterOptions.map((filter) => (
-                        <button
-                          key={filter.key}
-                          onClick={() => setChannelFilter(filter.key)}
-                          className={`
-                            py-1.5 px-2 rounded text-center font-medium transition-all duration-200
-                            ${
-                              channelFilter === filter.key
-                                ? 'bg-osu-pink text-white'
-                                : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                            }
-                          `}
+                {/* 标签页切换 */}
+                <div className="flex gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-700">
+                  <button
+                    onClick={() => setActiveTab('channels')}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-all duration-200 ${
+                      activeTab === 'channels'
+                        ? 'bg-white text-osu-pink shadow-sm dark:bg-gray-600'
+                        : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
+                    }`}
+                  >
+                    <FiMessageCircle size={15} />
+                    <span>{t('messages.sidebar.tabs.channels')}</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('notifications')}
+                    className={`relative flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-all duration-200 ${
+                      activeTab === 'notifications'
+                        ? 'bg-white text-osu-pink shadow-sm dark:bg-gray-600'
+                        : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
+                    }`}
+                  >
+                    <FiBell size={15} />
+                    <span>{t('messages.sidebar.tabs.notifications')}</span>
+                    {unreadCount.total > 0 && (
+                      <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-xs text-white">
+                        {unreadCount.total > 99 ? '99+' : unreadCount.total}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* 内容区域 */}
+              <div className="flex min-h-0 flex-1 flex-col">
+                {activeTab === 'channels' ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+                    {isLoading ? (
+                      <div className="flex items-center justify-center gap-2 px-3 py-8 text-xs font-medium text-gray-500 dark:text-gray-400">
+                        <Loader2 size={14} className="animate-spin text-osu-pink" />
+                        <span>{t('messages.sidebar.states.loading')}</span>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        {/* 公共频道：刷新按钮挂在这一节的标题右侧 */}
+                        <ChannelSection
+                          title={t('messages.sidebar.sections.public')}
+                          count={channelGroups.public.length}
+                          expanded={!collapsedSections.public}
+                          onToggle={() => toggleSection('public')}
+                          emptyHint={t('messages.sidebar.states.noChannels')}
+                          action={
+                            <button
+                              type="button"
+                              onClick={refreshChannels}
+                              disabled={isRefreshingChannels}
+                              title={t('messages.sidebar.tooltips.refreshChannels')}
+                              aria-label={t('messages.sidebar.tooltips.refreshChannels')}
+                              className="mr-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:opacity-60 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                            >
+                              {isRefreshingChannels ? (
+                                <Loader2 size={13} className="animate-spin" />
+                              ) : (
+                                <RefreshCw size={13} />
+                              )}
+                            </button>
+                          }
                         >
-                          {filter.label}
-                        </button>
-                      ))}
+                          {channelGroups.public.map((channel) => (
+                            <ChannelItem
+                              key={channel.channel_id}
+                              channel={channel}
+                              isSelected={selectedChannel?.channel_id === channel.channel_id}
+                              onClick={() => void selectChannel(channel)}
+                            />
+                          ))}
+                        </ChannelSection>
+
+                        <ChannelSection
+                          title={t('messages.sidebar.sections.team')}
+                          count={channelGroups.team.length}
+                          expanded={!collapsedSections.team}
+                          onToggle={() => toggleSection('team')}
+                          emptyHint={t('messages.sidebar.states.noTeamChannels')}
+                        >
+                          {channelGroups.team.map((channel) => (
+                            <ChannelItem
+                              key={channel.channel_id}
+                              channel={channel}
+                              isSelected={selectedChannel?.channel_id === channel.channel_id}
+                              onClick={() => void selectChannel(channel)}
+                            />
+                          ))}
+                        </ChannelSection>
+
+                        <ChannelSection
+                          title={t('messages.sidebar.sections.private')}
+                          count={channelGroups.private.length}
+                          expanded={!collapsedSections.private}
+                          onToggle={() => toggleSection('private')}
+                          emptyHint={t('messages.sidebar.states.noPrivateChannels')}
+                          action={
+                            <button
+                              type="button"
+                              onClick={() => setShowNewPMModal(true)}
+                              title={t('messages.sidebar.actions.newPrivateChat')}
+                              aria-label={t('messages.sidebar.actions.newPrivateChat')}
+                              className="mr-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-osu-pink dark:hover:bg-gray-700"
+                            >
+                              <Plus size={14} />
+                            </button>
+                          }
+                        >
+                          {channelGroups.private.map((channel) => (
+                            <ChannelItem
+                              key={channel.channel_id}
+                              channel={channel}
+                              isSelected={selectedChannel?.channel_id === channel.channel_id}
+                              onClick={() => void selectChannel(channel)}
+                            />
+                          ))}
+                        </ChannelSection>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* 通知列表 */
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    <div className="flex items-center gap-1.5 px-1 pb-2">
+                      <button
+                        onClick={async () => {
+                          setIsRefreshingNotifications(true);
+                          try {
+                            await refresh();
+                          } finally {
+                            setIsRefreshingNotifications(false);
+                          }
+                        }}
+                        disabled={isRefreshingNotifications}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-500/10 px-2 py-1.5 text-xs font-medium text-blue-500 transition-colors hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                        title={t('messages.sidebar.tooltips.refreshNotifications')}
+                        aria-label={t('messages.sidebar.tooltips.refreshNotifications')}
+                      >
+                        {isRefreshingNotifications ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <FiRefreshCw size={13} />
+                        )}
+                        <span>
+                          {isRefreshingNotifications
+                            ? t('messages.sidebar.actions.refreshingNotifications')
+                            : t('messages.sidebar.actions.refreshNotifications')}
+                        </span>
+                      </button>
+
+                      <button
+                        onClick={batchMarkPrivateNotificationsAsRead}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-purple-500/10 px-2 py-1.5 text-xs font-medium text-purple-500 transition-colors hover:bg-purple-500/20"
+                        title={t('messages.sidebar.tooltips.markPrivateRead')}
+                        aria-label={t('messages.sidebar.tooltips.markPrivateRead')}
+                      >
+                        <FiCheck size={13} />
+                        <span>{t('messages.sidebar.actions.markPrivateRead')}</span>
+                      </button>
                     </div>
 
-                    {/* 刷新频道列表按钮 */}
-                    <button
-                      onClick={async () => {
-                        console.log('手动刷新频道列表');
-                        try {
-                          const channels = await chatAPI.getChannels();
-                          console.log('手动刷新后的频道列表:', channels);
-                          const pmChannels = channels.filter((ch: ChatChannel) => ch.type === 'PM');
-                          console.log('手动刷新后的私聊频道数量:', pmChannels.length);
-                          if (pmChannels.length > 0) {
-                            console.log(
-                              '私聊频道详情:',
-                              pmChannels.map((ch: ChatChannel) => ({
-                                id: ch.channel_id,
-                                name: ch.name,
-                                type: ch.type,
-                                users: ch.users,
-                              }))
-                            );
-                          }
-
-                          // 重新排序频道：倒序排列，频道在前，最下面是第一个
-                          const sortedChannels = channels.sort((a: ChatChannel, b: ChatChannel) => {
-                            // 优先级：公共频道 > 私聊 > 团队 > 私有
-                            const typeOrder: Record<string, number> = {
-                              PUBLIC: 0,
-                              PM: 1,
-                              TEAM: 2,
-                              PRIVATE: 3,
-                            };
-                            const aOrder = typeOrder[a.type] || 4;
-                            const bOrder = typeOrder[b.type] || 4;
-
-                            if (aOrder !== bOrder) {
-                              // 倒序排列：较大的 order 值在前
-                              return bOrder - aOrder;
-                            }
-
-                            // 同类型内按名称倒序排列
-                            return b.name.localeCompare(a.name);
-                          });
-
-                          setChannels(sortedChannels);
-
-                          // 清理重复的私聊频道
-                          setTimeout(() => {
-                            cleanupDuplicatePrivateChannels();
-                          }, 100);
-
-                          toast.success(
-                            t('messages.toasts.refreshChannelsSuccess', {
-                              total: channels.length,
-                              privateCount: pmChannels.length,
-                            })
-                          );
-                        } catch (error) {
-                          console.error('手动刷新失败:', error);
-                          toast.error(t('messages.toasts.refreshFailed'));
-                        }
-                      }}
-                      className="w-full flex items-center justify-center space-x-2 py-2 px-3 bg-green-500/10 text-green-500 hover:bg-green-500/20 rounded-lg transition-colors text-sm font-medium"
-                      title={t('messages.sidebar.tooltips.refreshChannels')}
-                      aria-label={t('messages.sidebar.tooltips.refreshChannels')}
-                    >
-                      <FiRefreshCw size={16} />
-                      <span>{t('messages.sidebar.actions.refreshChannels')}</span>
-                    </button>
-
-                    {/* 新建私聊按钮 */}
-                    <button
-                      onClick={() => setShowNewPMModal(true)}
-                      className="w-full flex items-center justify-center space-x-2 py-2 px-3 bg-osu-pink/10 text-osu-pink hover:bg-osu-pink/20 rounded-lg transition-colors text-sm font-medium"
-                    >
-                      <FiPlus size={16} />
-                      <span>{t('messages.sidebar.actions.newPrivateChat')}</span>
-                    </button>
-                  </div>
-
-                  {/* 频道列表 */}
-                  <div className="flex-1 overflow-y-auto">
-                    {isLoading ? (
-                      <div className="p-4 text-center text-gray-500 dark:text-gray-400">
-                        {t('messages.sidebar.states.loading')}
-                      </div>
-                    ) : filteredChannels.length === 0 ? (
-                      <div className="p-4 text-center text-gray-500 dark:text-gray-400">
-                        {t('messages.sidebar.states.noChannels')}
-                      </div>
-                    ) : (
-                      <div className="space-y-1 p-2">
-                        {filteredChannels.map((channel) => (
-                          <ChannelItem
-                            key={channel.channel_id}
-                            channel={channel}
-                            isSelected={selectedChannel?.channel_id === channel.channel_id}
-                            onClick={() => selectChannel(channel)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                /* 通知列表 */
-                <div className="flex flex-col h-full">
-                  {/* 通知操作按钮 */}
-                  <div className="p-2 border-b border-card space-y-2">
-                    <button
-                      onClick={async () => {
-                        setIsRefreshingNotifications(true);
-                        try {
-                          await refresh();
-                        } finally {
-                          setIsRefreshingNotifications(false);
-                        }
-                      }}
-                      disabled={isRefreshingNotifications}
-                      className="w-full flex items-center justify-center space-x-2 py-2 px-3 bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 rounded-lg transition-colors text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
-                      title={t('messages.sidebar.tooltips.refreshNotifications')}
-                      aria-label={t('messages.sidebar.tooltips.refreshNotifications')}
-                    >
-                      {isRefreshingNotifications ? (
-                        <Loader2 size={16} className="animate-spin" />
-                      ) : (
-                        <FiRefreshCw size={16} />
-                      )}
-                      <span>
-                        {isRefreshingNotifications
-                          ? t('messages.sidebar.actions.refreshingNotifications')
-                          : t('messages.sidebar.actions.refreshNotifications')}
-                      </span>
-                    </button>
-
-                    {/* 批量标记私聊已读按钮 */}
-                    <button
-                      onClick={batchMarkPrivateNotificationsAsRead}
-                      className="w-full flex items-center justify-center space-x-2 py-2 px-3 bg-purple-500/10 text-purple-500 hover:bg-purple-500/20 rounded-lg transition-colors text-sm font-medium"
-                      title={t('messages.sidebar.tooltips.markPrivateRead')}
-                      aria-label={t('messages.sidebar.tooltips.markPrivateRead')}
-                    >
-                      <FiCheck size={16} />
-                      <span>{t('messages.sidebar.actions.markPrivateRead')}</span>
-                    </button>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto min-h-0">
-                    {isNotificationsLoading && (
-                      <div className="flex items-center justify-center gap-2 px-4 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">
-                        <Loader2 size={14} className="animate-spin text-osu-pink" />
-                        <span>{t('messages.sidebar.states.loadingNotifications')}</span>
-                      </div>
-                    )}
-
-                    {notifications.length === 0 ? (
-                      !isNotificationsLoading && (
-                        <div className="p-4 text-center text-gray-500 dark:text-gray-400">
-                          {t('messages.sidebar.states.noNotifications')}
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                      {isNotificationsLoading && (
+                        <div className="flex items-center justify-center gap-2 px-3 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                          <Loader2 size={14} className="animate-spin text-osu-pink" />
+                          <span>{t('messages.sidebar.states.loadingNotifications')}</span>
                         </div>
-                      )
-                    ) : (
-                      <div className="space-y-1 p-2">
-                        <AnimatePresence initial={false}>
-                          {notifications.map((notification) => {
-                            const senderName =
-                              notification.source_user_id !== undefined
-                                ? getUserInfoFromCache(notification.source_user_id)?.username
-                                : undefined;
+                      )}
 
-                            return (
-                              <NotificationCard
-                                key={`notification-${notification.id}`}
-                                notification={notification}
-                                sender={{
-                                  name: senderName,
-                                  avatarUrl:
-                                    notification.source_user_id !== undefined
-                                      ? userAPI.getAvatarUrl(notification.source_user_id)
-                                      : undefined,
-                                }}
-                                onMarkAsRead={handleNotificationMarkAsRead}
-                                onTeamRequest={handleTeamRequest}
-                              />
-                            );
-                          })}
-                        </AnimatePresence>
-                      </div>
-                    )}
+                      {notifications.length === 0 ? (
+                        !isNotificationsLoading && (
+                          <div className="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400">
+                            {t('messages.sidebar.states.noNotifications')}
+                          </div>
+                        )
+                      ) : (
+                        <div className="space-y-1">
+                          <AnimatePresence initial={false}>
+                            {notifications.map((notification) => {
+                              const cachedSender =
+                                notification.source_user_id !== undefined
+                                  ? getUserInfoFromCache(notification.source_user_id)
+                                  : null;
+
+                              return (
+                                <NotificationCard
+                                  key={`notification-${notification.id}`}
+                                  notification={notification}
+                                  sender={{
+                                    name: cachedSender?.username,
+                                    // 缓存里是服务端返回的 avatar_url（无头像时已是默认头像），
+                                    // 不再拼 /users/{id}/avatar：该地址对无头像用户会 404
+                                    avatarUrl: cachedSender?.avatar_url,
+                                  }}
+                                  onMarkAsRead={handleNotificationMarkAsRead}
+                                  onTeamRequest={handleTeamRequest}
+                                  onActivate={activateNotification}
+                                />
+                              );
+                            })}
+                          </AnimatePresence>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                )}
+              </div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
 
-      {/* 主内容区域 */}
-      <div className="relative flex-1 flex flex-col h-[calc(100vh-8rem)] md:h-[calc(100vh-4rem)] max-h-[calc(100vh-8rem)] md:max-h-[calc(100vh-4rem)] overflow-hidden">
-        {selectedChannel ? (
-          <>
-            {/* 聊天头部 */}
-            <div className="mt-[2px] h-16 bg-card border-b border-card flex items-center px-4 flex-shrink-0">
-              <div className="flex items-center space-x-3">
+        {/* 主内容区域 */}
+        <div className="relative flex h-full min-w-0 flex-1 flex-col">
+          {selectedChannel ? (
+            <>
+              {/* 聊天头部 */}
+              <div className="flex h-14 flex-shrink-0 items-center gap-2 border-b border-card px-3">
                 {isMobile && (
                   <button
                     onClick={() => setShowSidebar(true)}
-                    className="p-2 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                    className="rounded-md p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                    aria-label={t('messages.sidebar.openSidebar')}
                   >
-                    <FiChevronLeft size={20} />
+                    <FiChevronLeft size={18} />
                   </button>
                 )}
-                <div>
-                  <h2 className="font-semibold text-gray-900 dark:text-white">
+                <div className="min-w-0">
+                  <h2 className="truncate font-semibold text-gray-900 dark:text-white">
                     {selectedChannel.name}
                   </h2>
-                  <p className="text-sm text-gray-500 dark:text-gray-400">
-                    {selectedChannel.type === 'PM'
-                      ? t('messages.sidebar.channelTypes.private')
-                      : selectedChannel.type === 'TEAM'
-                        ? t('messages.sidebar.channelTypes.team')
-                        : t('messages.sidebar.channelTypes.public')}
+                  <p className="truncate text-xs text-gray-500 dark:text-gray-400">
+                    {selectedChannel.description ||
+                      (selectedChannel.type === 'PM'
+                        ? t('messages.sidebar.channelTypes.private')
+                        : selectedChannel.type === 'TEAM'
+                          ? t('messages.sidebar.channelTypes.team')
+                          : t('messages.sidebar.channelTypes.public'))}
                   </p>
                 </div>
               </div>
-            </div>
 
-            {/* 消息列表 */}
-            <div className="flex-1 overflow-y-auto p-4 min-h-0">
-              {messages.map((message, index) => {
-                const prevMessage = messages[index - 1];
-
-                // 改进消息分组逻辑
-                let isGrouped = false;
-                if (prevMessage && prevMessage.sender_id === message.sender_id) {
-                  const timeDiff =
-                    new Date(message.timestamp).getTime() -
-                    new Date(prevMessage.timestamp).getTime();
-                  // 临时禁用分组功能进行调试
-                  isGrouped = false; // timeDiff < 300000; // 5分钟内才分组，而不是1分钟
-                  console.log(
-                    `消息分组检查: ${message.message_id}, 时间差: ${timeDiff}ms, 是否分组: ${isGrouped}`
-                  );
-                }
-
-                return (
+              {/* 消息列表 */}
+              <div
+                id="chat-message-scroll-container"
+                ref={scrollContainerRef}
+                className="min-h-0 flex-1 overflow-y-auto px-4 py-2"
+              >
+                {messages.map((message, index) => (
                   <div
                     key={`message-${message.message_id}-${message.channel_id}-${index}`}
                     data-message-id={message.message_id}
@@ -2426,60 +2281,60 @@ const MessagesPage: React.FC = () => {
                     <MessageBubble
                       message={message}
                       currentUser={user || undefined}
-                      isGrouped={isGrouped}
+                      isGrouped={false}
                     />
                   </div>
-                );
-              })}
-              <div ref={messagesEndRef} />
-            </div>
+                ))}
+                <div ref={messagesEndRef} />
+              </div>
 
-            {/* 消息输入框 */}
-            <div className="flex-shrink-0">
-              <MessageInput
-                onSendMessage={sendMessage}
-                // 频道列表接口不返回 current_user_attributes，缺字段时必须按"可以发送"处理，
-                // 只有服务端明确返回 false（被禁言等）才禁用输入框
-                disabled={selectedChannel?.current_user_attributes?.can_message === false}
-                placeholder={
-                  selectedChannel?.current_user_attributes?.can_message_error ||
-                  t('messages.chat.placeholder')
-                }
-                maxLength={selectedChannel?.message_length_limit || 1000}
-              />
-            </div>
+              {/* 消息输入框 */}
+              <div className="flex-shrink-0">
+                <MessageInput
+                  onSendMessage={sendMessage}
+                  // 频道列表接口不返回 current_user_attributes，缺字段时必须按"可以发送"处理，
+                  // 只有服务端明确返回 false（被禁言等）才禁用输入框
+                  disabled={selectedChannel?.current_user_attributes?.can_message === false}
+                  placeholder={
+                    selectedChannel?.current_user_attributes?.can_message_error ||
+                    t('messages.chat.placeholder')
+                  }
+                  maxLength={selectedChannel?.message_length_limit || 1000}
+                />
+              </div>
 
-            {/* 切换频道时的加载遮罩：覆盖消息列表与发送区，保留顶部频道信息 */}
-            {showChannelOverlay && <ChatLoadingOverlay className="inset-x-0 top-[66px] bottom-0" />}
-          </>
-        ) : (
-          /* 未选择频道时的占位内容 */
-          <div className="flex-1 flex items-center justify-center">
-            <div className="text-center">
-              {isMobile && (
-                <button
-                  onClick={() => setShowSidebar(true)}
-                  className="mb-4 p-3 bg-osu-pink text-white rounded-lg"
-                  aria-label={t('messages.sidebar.openSidebar')}
-                >
-                  <FiMessageCircle size={24} />
-                </button>
-              )}
-              <h3 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
-                {t('messages.sidebar.selectPromptTitle')}
-              </h3>
-              <p className="text-gray-500 dark:text-gray-400">
-                {t('messages.sidebar.selectPromptDescription')}
-              </p>
+              {/* 切换频道时的加载遮罩：覆盖消息列表与发送区，保留顶部频道信息 */}
+              {showChannelOverlay && <ChatLoadingOverlay className="inset-x-0 top-14 bottom-0" />}
+            </>
+          ) : (
+            /* 未选择频道时的占位内容 */
+            <div className="flex flex-1 items-center justify-center px-6">
+              <div className="text-center">
+                {isMobile && (
+                  <button
+                    onClick={() => setShowSidebar(true)}
+                    className="mb-4 rounded-lg bg-osu-pink p-3 text-white"
+                    aria-label={t('messages.sidebar.openSidebar')}
+                  >
+                    <FiMessageCircle size={24} />
+                  </button>
+                )}
+                <h3 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">
+                  {t('messages.sidebar.selectPromptTitle')}
+                </h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {t('messages.sidebar.selectPromptDescription')}
+                </p>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* 移动端遮罩 */}
       {isMobile && showSidebar && (
         <div
-          className="fixed inset-0 bg-black bg-opacity-50 z-40"
+          className="fixed inset-0 z-40 bg-black bg-opacity-50"
           onClick={() => setShowSidebar(false)}
         />
       )}
@@ -2489,43 +2344,17 @@ const MessagesPage: React.FC = () => {
         isOpen={showNewPMModal}
         onClose={() => setShowNewPMModal(false)}
         onMessageSent={async (newChannel) => {
-          console.log('私聊消息发送成功，新频道:', newChannel);
+          if (!isAuthenticated || !newChannel) return;
 
-          if (isAuthenticated && newChannel) {
-            try {
-              // 重新加载频道列表
-              console.log('重新加载频道列表以包含新私聊频道');
-              const channels = await chatAPI.getChannels();
-              console.log('重新加载后的频道列表:', channels);
-
-              // 过滤并排序频道：倒序排列，频道在前，最下面是第一个
-              const sortedChannels = channels.sort((a: ChatChannel, b: ChatChannel) => {
-                // 优先级：公共频道 > 私聊 > 团队 > 私有
-                const typeOrder: Record<string, number> = { PUBLIC: 0, PM: 1, TEAM: 2, PRIVATE: 3 };
-                const aOrder = typeOrder[a.type] || 4;
-                const bOrder = typeOrder[b.type] || 4;
-
-                if (aOrder !== bOrder) {
-                  // 倒序排列：较大的 order 值在前
-                  return bOrder - aOrder;
-                }
-
-                // 同类型内按名称倒序排列
-                return b.name.localeCompare(a.name);
-              });
-
-              setChannels(sortedChannels);
-
-              // 自动选择新创建的私聊频道
-              console.log('自动选择新创建的私聊频道:', newChannel.name);
-              await selectChannel(newChannel);
-
-              // 确保消息被正确加载
-              console.log('私聊频道选择完成，开始加载消息');
-            } catch (error) {
-              console.error('处理新私聊频道失败:', error);
-              toast.error(t('messages.toasts.loadPrivateChannelFailed'));
-            }
+          try {
+            // 只把这个频道插进来，不要用公有频道列表整表覆盖——
+            // 那会把已有的私聊（含刚创建的这个）全部抹掉。
+            upsertChannels([newChannel]);
+            await selectChannel(newChannel);
+            void syncChannelPresence();
+          } catch (error) {
+            console.error('处理新私聊频道失败:', error);
+            toast.error(t('messages.toasts.loadPrivateChannelFailed'));
           }
         }}
         currentUser={user || undefined}

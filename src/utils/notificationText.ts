@@ -143,3 +143,52 @@ export const toToastText = (display: NotificationDisplay): { title: string; mess
     : display.title,
   message: display.body,
 });
+
+/**
+ * 点击通知卡片时该做什么。后端在 details 里已经给全了定位信息：
+ * - 频道通知：`object_id` / `details.channel_id` 是频道 ID
+ * - 成就通知：`details.slug` 是 osekai 的奖牌 slug
+ * - 团队申请：`object_id` 是团队 ID
+ */
+export type NotificationAction =
+  | { kind: 'channel'; channelId: number }
+  | { kind: 'team'; teamId: number }
+  | { kind: 'achievement'; url: string }
+  | { kind: 'none' };
+
+/** osekai 的奖牌页，与个人动态里的成就链接保持一致 */
+const OSEKAI_MEDAL_BASE = 'https://inex.osekai.net/medals/';
+
+export const getNotificationAction = (notification: APINotification): NotificationAction => {
+  const details = notification.details ?? {};
+  // details.channel_id 是数字，object_id 被 normalize 成了字符串
+  const channelId = Number(details.channel_id ?? notification.object_id);
+
+  switch (notification.name) {
+    case 'channel_message':
+    case 'channel_team':
+    case 'channel_mention':
+    case 'channel_announce':
+    case 'channel_announcement':
+      return Number.isFinite(channelId) && channelId > 0
+        ? { kind: 'channel', channelId }
+        : { kind: 'none' };
+
+    case 'user_achievement_unlock': {
+      const slug = readDetail(details, 'slug') ?? readDetail(details, 'title');
+      return slug
+        ? { kind: 'achievement', url: `${OSEKAI_MEDAL_BASE}${encodeURIComponent(slug)}` }
+        : { kind: 'none' };
+    }
+
+    case 'team_application_store':
+    case 'team_application_accept':
+    case 'team_application_reject': {
+      const teamId = Number(notification.object_id);
+      return Number.isFinite(teamId) && teamId > 0 ? { kind: 'team', teamId } : { kind: 'none' };
+    }
+
+    default:
+      return { kind: 'none' };
+  }
+};

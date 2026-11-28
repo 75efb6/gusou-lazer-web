@@ -65,11 +65,10 @@ export const messagesPage = {
         channels: 'Messages',
         notifications: 'Notifications',
       },
-      filters: {
-        all: 'All',
-        private: 'Private',
-        team: 'Team',
+      sections: {
         public: 'Public',
+        team: 'Team',
+        private: 'Direct messages',
       },
       actions: {
         refreshChannels: 'Refresh channels',
@@ -86,6 +85,8 @@ export const messagesPage = {
       states: {
         loading: 'Loading...',
         noChannels: 'No channels',
+        noTeamChannels: 'No team channels',
+        noPrivateChannels: 'No direct messages',
         noNotifications: 'No notifications',
         loadingNotifications: 'Loading notifications...',
       },
@@ -110,14 +111,14 @@ export const messagesPage = {
       sendMessageFailed: 'Failed to send message',
       noPrivateNotifications: 'No private notifications to process',
       processResult: 'Processed: {{success}} success, {{fail}} failure',
-      refreshChannelsSuccess:
-        'Channel list refreshed: {{total}} channels, {{privateCount}} private',
+      refreshChannelsSuccess: 'Channel list refreshed: {{total}} channels',
       refreshFailed: 'Refresh failed',
       teamRequestMissingUser: 'Unable to fetch user information',
       teamRequestAcceptSuccess: 'Join request accepted',
       teamRequestRejectSuccess: 'Join request declined',
       teamRequestActionFailed: 'Failed to {{action}} the request',
       loadPrivateChannelFailed: 'Failed to load private channel',
+      channelNotFound: 'That channel could not be found',
     },
     notificationsPanel: {
       labels: {

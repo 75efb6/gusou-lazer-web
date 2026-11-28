@@ -1,11 +1,25 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bell, Check, Megaphone, MessageCircle, Trophy, UserPlus, X } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  ChevronRight,
+  Megaphone,
+  MessageCircle,
+  Trophy,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { APINotification } from '../../types';
-import { getNotificationDisplay, getNotificationSourceKind } from '../../utils/notificationText';
+import { DEFAULT_AVATAR_URL, nextAvatarFallback } from '../../utils/avatar';
+import {
+  getNotificationAction,
+  getNotificationDisplay,
+  getNotificationSourceKind,
+} from '../../utils/notificationText';
 
 export interface NotificationSender {
   name?: string;
@@ -18,6 +32,8 @@ export interface NotificationCardProps {
   sender?: NotificationSender;
   onMarkAsRead?: (notification: APINotification) => void;
   onTeamRequest?: (notification: APINotification, action: 'accept' | 'reject') => void;
+  /** 点击卡片本体时的动作 */
+  onActivate?: (notification: APINotification) => void;
 }
 
 type IconTone = 'orange' | 'yellow' | 'green' | 'red' | 'purple' | 'blue' | 'gray';
@@ -54,19 +70,55 @@ const NotificationCard = ({
   sender,
   onMarkAsRead,
   onTeamRequest,
+  onActivate,
 }: NotificationCardProps) => {
   const { t } = useTranslation();
 
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const display = getNotificationDisplay(t, notification, sender?.name);
-  const needsAvatar =
-    getNotificationSourceKind(notification.name) !== 'none' && !!sender?.avatarUrl;
-  const showAvatar = needsAvatar && !avatarFailed;
+  // 由“人”产生的通知一定占头像位；没有真实头像时退回默认头像
+  const sourceKind = getNotificationSourceKind(notification.name);
+  const hasAvatarSlot = sourceKind !== 'none';
+  // 频道类通知的 details.cover_url 就是发送者头像（服务端无头像时已写入默认头像），
+  // 比用户缓存先到，也能覆盖缓存尚未预热的情况
+  const detailAvatar =
+    sourceKind === 'sender' && typeof notification.details?.cover_url === 'string'
+      ? notification.details.cover_url
+      : '';
+  const primaryAvatar = detailAvatar || sender?.avatarUrl || DEFAULT_AVATAR_URL;
+  const [avatarSrc, setAvatarSrc] = useState(primaryAvatar);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarSrc(primaryAvatar);
+    setAvatarFailed(false);
+  }, [primaryAvatar]);
+
+  const showAvatar = hasAvatarSlot && !avatarFailed;
   const { icon: TypeIcon, tone } = getTypeIcon(notification.name);
+  const action = getNotificationAction(notification);
+  const isActionable = action.kind !== 'none' && !!onActivate;
+
+  const handleAvatarError = () => {
+    const fallback = nextAvatarFallback(avatarSrc);
+    if (fallback) {
+      setAvatarSrc(fallback);
+      return;
+    }
+    setAvatarFailed(true);
+  };
 
   // 图片可能在 hydration 之前就 404 了，那时 onError 已经错过，只能挂载时补一次
   const handleAvatarRef = (image: HTMLImageElement | null) => {
-    if (image?.complete && image.naturalWidth === 0) setAvatarFailed(true);
+    if (image?.complete && image.naturalWidth === 0 && avatarSrc !== DEFAULT_AVATAR_URL) {
+      setAvatarSrc(DEFAULT_AVATAR_URL);
+    } else if (image?.complete && image.naturalWidth === 0) {
+      setAvatarFailed(true);
+    }
+  };
+
+  const handleActivate = () => {
+    if (!isActionable) return;
+    onActivate(notification);
   };
 
   return (
@@ -77,17 +129,32 @@ const NotificationCard = ({
       transition={{ duration: 0.18, ease: 'easeOut' }}
       data-notification-id={notification.id}
       data-notification-name={notification.name}
-      className="p-3 rounded-lg border border-card bg-card"
+      role={isActionable ? 'button' : undefined}
+      tabIndex={isActionable ? 0 : undefined}
+      onClick={handleActivate}
+      onKeyDown={(event) => {
+        if (!isActionable) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          handleActivate();
+        }
+      }}
+      className={`p-3 rounded-lg border border-card bg-card transition-colors ${
+        isActionable
+          ? 'cursor-pointer hover:border-osu-pink/30 hover:bg-gray-50 dark:hover:bg-gray-700/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-osu-pink/40'
+          : ''
+      }`}
     >
       <div className="flex items-start space-x-3">
         <div className="flex-shrink-0">
           {showAvatar && (
             <img
               ref={handleAvatarRef}
-              src={sender.avatarUrl}
+              src={avatarSrc}
               alt={t('messages.sidebar.avatarAlt')}
-              className="w-10 h-10 rounded-lg object-cover"
-              onError={() => setAvatarFailed(true)}
+              className="w-10 h-10 rounded-lg bg-gray-100 object-cover dark:bg-gray-700"
+              onError={handleAvatarError}
+              draggable={false}
             />
           )}
 
@@ -101,38 +168,58 @@ const NotificationCard = ({
         </div>
 
         <div className="flex-1 min-w-0">
-          {display.label && (
-            <p className="text-[11px] font-semibold tracking-wide text-osu-pink truncate">
-              <span className="uppercase">{display.label.type}</span>
-              {display.label.channel && (
-                <span className="font-normal"> · {display.label.channel}</span>
+          <div className="flex items-start gap-2">
+            <div className="flex-1 min-w-0">
+              {display.label && (
+                <p className="selectable-text text-[11px] font-semibold tracking-wide text-osu-pink truncate">
+                  <span className="uppercase">{display.label.type}</span>
+                  {display.label.channel && (
+                    <span className="font-normal"> · {display.label.channel}</span>
+                  )}
+                </p>
               )}
-            </p>
-          )}
 
-          <h3 className="font-medium text-gray-900 dark:text-white break-words">{display.title}</h3>
+              <h3 className="selectable-text font-medium text-gray-900 dark:text-white break-words">
+                {display.title}
+              </h3>
 
-          {display.body !== '' && (
-            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 break-words">
-              {display.body}
-            </p>
-          )}
+              {display.body !== '' && (
+                <p className="selectable-text text-sm text-gray-600 dark:text-gray-400 mt-1 break-words">
+                  {display.body}
+                </p>
+              )}
 
-          <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
-            {new Date(notification.created_at).toLocaleString()}
-          </p>
+              <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
+                {new Date(notification.created_at).toLocaleString()}
+              </p>
+            </div>
+
+            {isActionable && (
+              <ChevronRight
+                size={16}
+                className="mt-1 flex-shrink-0 text-gray-400 dark:text-gray-500"
+                aria-hidden
+              />
+            )}
+          </div>
 
           {notification.name === 'team_application_store' && onTeamRequest && (
             <div className="flex space-x-2 mt-3">
               <button
-                onClick={() => onTeamRequest(notification, 'accept')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onTeamRequest(notification, 'accept');
+                }}
                 className="flex items-center space-x-1 px-3 py-1.5 bg-green-500 text-white text-sm rounded-md hover:bg-green-600 transition-colors"
               >
                 <Check size={14} />
                 <span>{t('messages.actions.accept')}</span>
               </button>
               <button
-                onClick={() => onTeamRequest(notification, 'reject')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onTeamRequest(notification, 'reject');
+                }}
                 className="flex items-center space-x-1 px-3 py-1.5 bg-red-500 text-white text-sm rounded-md hover:bg-red-600 transition-colors"
               >
                 <X size={14} />
@@ -143,7 +230,10 @@ const NotificationCard = ({
 
           {!notification.is_read && onMarkAsRead && (
             <button
-              onClick={() => onMarkAsRead(notification)}
+              onClick={(event) => {
+                event.stopPropagation();
+                onMarkAsRead(notification);
+              }}
               className="text-xs text-osu-pink hover:text-osu-pink/80 mt-2"
             >
               {t('messages.sidebar.markAsRead')}
