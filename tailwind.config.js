@@ -1,3 +1,20 @@
+/**
+ * 以 CSS 变量为来源的颜色，Tailwind 无法解析 `var(--x, #hex)` 的透明度，
+ * 因此用函数式颜色定义：带 `/20` 修饰符时输出 color-mix，不带时保持纯变量引用。
+ * @param {string} variable
+ * @param {string} fallback
+ */
+const themeColor = (variable, fallback) => {
+  return ({ opacityValue }) => {
+    const color = `var(${variable}, ${fallback})`;
+    if (opacityValue === undefined) return color;
+
+    const raw = String(opacityValue);
+    const percent = raw.endsWith('%') ? raw : `calc(${raw} * 100%)`;
+    return `color-mix(in srgb, ${color} ${percent}, transparent)`;
+  };
+};
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./src/**/*.{js,ts,jsx,tsx}'],
@@ -13,11 +30,11 @@ export default {
     },
     extend: {
       colors: {
-        'osu-pink': 'var(--osu-pink, #5CA9E5)',
-        'profile-color': 'var(--profile-color, #5CA9E5)',
+        'osu-pink': themeColor('--osu-pink', '#5CA9E5'),
+        'profile-color': themeColor('--profile-color', '#5CA9E5'),
         'osu-blue': '#7DD5D4',
         'osu-purple': '#7DD5D4',
-        primary: 'var(--osu-pink, #5CA9E5)',
+        primary: themeColor('--osu-pink', '#5CA9E5'),
         secondary: '#7DD5D4',
         'bg-primary': 'var(--bg-primary)',
         'bg-secondary': 'var(--bg-secondary)',
