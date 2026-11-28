@@ -1,6 +1,6 @@
 import { api } from './client';
 import { getApiErrorStatus } from '../typeGuards';
-import type { ChannelDetailResponse, ChatUpdatesResponse } from '../../types/chat';
+import type { ChannelDetailResponse, ChatChannel, ChatUpdatesResponse } from '../../types/chat';
 
 export const chatAPI = {
   getChannels: async () => {
@@ -48,6 +48,17 @@ export const chatAPI = {
       },
     });
     return response.data;
+  },
+
+  /**
+   * 拉取当前用户参与的**全部**频道（公有 + 团队 + 私聊），带最近消息与游标。
+   *
+   * 注意：`GET /chat/channels` 在 realtime 里只返回公有频道，私聊/团队只能从
+   * 这里或 `/chat/updates?includes[]=presence` 拿到。
+   */
+  getPresence: async (timeout?: number) => {
+    const response = await api.get('/api/v2/chat/presence', timeout ? { timeout } : undefined);
+    return (Array.isArray(response.data) ? response.data : []) as ChatChannel[];
   },
 
   /**
