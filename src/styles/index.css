@@ -846,6 +846,19 @@ textarea {
   user-select: text;
 }
 
+/*
+ * 需要用户选中时，使用该类解除全局禁用。
+ * 用 class 而不是覆盖 * 规则：类选择器优先级更高，能局部解除上面的全局禁用，
+ * 又不影响拖拽/长按菜单对图片的处理。
+ */
+.selectable-text,
+.selectable-text * {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
+}
+
 /* BBCode 样式 */
 /* 图片映射样式 - 基于 osu-web 官方实现 */
 .imagemap {
