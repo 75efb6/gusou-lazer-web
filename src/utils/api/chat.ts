@@ -127,16 +127,27 @@ export const chatAPI = {
     }
   },
 
-  keepAlive: async (historySince?: number, since?: number) => {
+  /**
+   * 刷新公开频道的活跃度标记（对应 osu-web 的 `POST /chat/ack`）。
+   *
+   * 服务端只把 `chat:channel:{id}` 里分数落在 `ActivityTimeoutSeconds` 内的用户算作
+   * 公开频道接收者，而只有这个请求会刷新那个分数。
+   *
+   * 失败需要由调用方决定是否静默，保活失败不影响已加载的消息。
+   */
+  keepAlive: async (options: { historySince?: number; since?: number; timeout?: number } = {}) => {
     const params = new URLSearchParams();
-    if (historySince !== undefined) {
-      params.append('history_since', historySince.toString());
+    if (options.historySince !== undefined) {
+      params.append('history_since', options.historySince.toString());
     }
-    if (since !== undefined) {
-      params.append('since', since.toString());
+    if (options.since !== undefined) {
+      params.append('since', options.since.toString());
     }
+    const query = params.toString();
 
-    const response = await api.post(`/api/v2/chat/ack?${params}`);
+    const response = await api.post(`/api/v2/chat/ack${query ? `?${query}` : ''}`, undefined, {
+      timeout: options.timeout ?? 8000,
+    });
     return response.data;
   },
 };

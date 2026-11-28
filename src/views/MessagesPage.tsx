@@ -59,6 +59,10 @@ const mergeChannelMetadata = (
   recent_messages: serverChannel.recent_messages ?? channel.recent_messages,
 });
 
+// 保活间隔：服务端 ActivityTimeoutSeconds 默认 60s，取 1/3 留三次余量，
+// 这样即使后台标签被浏览器节流掉一拍也不会掉出接收者集合。
+const CHAT_ACK_INTERVAL_MS = 20000;
+
 // 记录每个频道已见的最大消息 ID，作为增量补拉的游标（重连/切后台/轮询都依赖它）
 const raiseMessageCursor = (store: Map<number, number>, channelId: number, messageId: number) => {
   if (!Number.isFinite(channelId) || !Number.isFinite(messageId) || messageId <= 0) return;
@@ -490,24 +494,67 @@ const MessagesPage: React.FC = () => {
     };
   }, [isAuthenticated, syncChannelSince, syncChannelPresence]);
 
+  // 公开频道的活跃度标记只由 /chat/ack 刷新：服务端用 `chat:channel:{id}` 的分数
+  // 决定把公开消息推给谁，网页不续期就会在 ActivityTimeoutSeconds 后掉出接收者集合，
+  // 表现正是「能发不能收」（自己的消息照常送达，别人的消息不再推送）。
+  //
+  // 单独一条调度链，不挂在上面那条补拉链上：补拉连续失败会退避到 30s，
+  // 会把心跳拖到超时边缘。后台标签的计时器会被浏览器节流甚至冻结，
+  // 所以回到前台时立刻补一次，不等下一个周期。
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    let stopped = false;
+    let timer: number | null = null;
+    let inFlight = false;
+
+    const schedule = (delay: number) => {
+      if (stopped) return;
+      timer = window.setTimeout(ack, delay);
+    };
+
+    const ack = async () => {
+      if (stopped || inFlight) return;
+      inFlight = true;
+      timer = null;
+      try {
+        await chatAPI.keepAlive({ timeout: 8000 });
+      } catch (error) {
+        // 保活失败不打扰用户：下一次心跳或补拉链会把消息收敛回来
+        console.warn('聊天保活失败:', error);
+      } finally {
+        inFlight = false;
+        schedule(CHAT_ACK_INTERVAL_MS);
+      }
+    };
+
+    void ack();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      void ack();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isAuthenticated]);
+
   // 重连成功（false -> true）时立即补一次，覆盖断线期间漏掉的消息
   useEffect(() => {
     const wasConnected = prevChatConnectedRef.current;
     prevChatConnectedRef.current = chatConnected;
     if (!chatConnected || wasConnected) return;
 
-    const channelId = selectedChannelRef.current?.channel_id;
-    if (channelId) {
-      console.log(`WebSocket 已重连，补拉频道 ${channelId} 的消息`);
-      void syncChannelSince(channelId);
-    }
-  }, [chatConnected, syncChannelSince]);
-
-  // 重连成功（false -> true）时立即补一次，覆盖断线期间漏掉的消息
-  useEffect(() => {
-    const wasConnected = prevChatConnectedRef.current;
-    prevChatConnectedRef.current = chatConnected;
-    if (!chatConnected || wasConnected) return;
+    // 断线期间活跃度标记可能已经过期，先续命再补拉，避免重连后继续静默丢消息
+    void chatAPI.keepAlive({ timeout: 8000 }).catch(() => undefined);
 
     const channelId = selectedChannelRef.current?.channel_id;
     if (channelId) {
@@ -741,6 +788,13 @@ const MessagesPage: React.FC = () => {
         }),
         joinRequest,
       ]);
+
+      // 进入公开频道就续一次活跃度：join 接口本身会写标记，但频道已加入过
+      // （join 返回 4xx 被吞掉）时不会，这里兜一层，避免切频道后收不到消息。
+      // 放在详情请求之后、返回值之前，详情失败时也要续。
+      if (channel.type !== 'PM') {
+        void chatAPI.keepAlive({ timeout: 8000 }).catch(() => undefined);
+      }
 
       if (!detail?.channel) return channel;
 
