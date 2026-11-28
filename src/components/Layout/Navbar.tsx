@@ -19,6 +19,7 @@ import ThemeSelector from '../UI/ThemeSelector';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../hooks/useAuth';
 import { useNotificationContext } from '../../contexts/useNotificationContext';
+import { useMessageCenter } from '../../contexts/useMessageCenter';
 import UserDropdown from '../UI/UserDropdown';
 import Avatar from '../UI/Avatar';
 import LanguageSelector from '../UI/LanguageSelector';
@@ -279,6 +280,7 @@ const MobileMenuDropdown = memo<{
   const dropdownRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const { t, i18n } = useTranslation();
+  const { openMessageCenter } = useMessageCenter();
 
   // 关闭下拉菜单
   const handleClose = useCallback(() => {
@@ -409,12 +411,15 @@ const MobileMenuDropdown = memo<{
               {/* 功能选项 */}
               <div className="border-t border-gray-200/50 dark:border-gray-700/50 my-1" />
 
-              {/* 通知 - 仅已登录时显示 */}
+              {/* 通知 - 仅已登录时显示；消息中心已改为 overlay，不再跳转路由 */}
               {isAuthenticated && (
-                <Link
-                  to="/messages"
-                  onClick={handleClose}
-                  className="flex items-center justify-between px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800/50 hover:text-osu-pink transition-all duration-200"
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleClose();
+                    openMessageCenter();
+                  }}
+                  className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800/50 hover:text-osu-pink transition-all duration-200"
                 >
                   <div className="flex items-center">
                     <FiBell size={16} className="mr-3" />
@@ -425,7 +430,7 @@ const MobileMenuDropdown = memo<{
                       {unreadCount.total > 9 ? '9+' : unreadCount.total}
                     </span>
                   )}
-                </Link>
+                </button>
               )}
 
               {/* 主题选择 */}
@@ -467,6 +472,7 @@ const Navbar: React.FC = () => {
   const { user, isLoading, isAuthenticated, logout } = useAuth();
   const { t, i18n } = useTranslation();
   const location = useLocation();
+  const { openMessageCenter } = useMessageCenter();
   const initialPathnameRef = useRef(location.pathname);
 
   useEffect(() => {
@@ -585,11 +591,14 @@ const Navbar: React.FC = () => {
 
                 {/* Notification (if authenticated) */}
                 {!isLoading && isAuthenticated && (
-                  <Link to="/messages">
-                    <motion.button
-                      whileHover={{ scale: 1.1 }}
-                      whileTap={{ scale: 0.9 }}
-                      className={`
+                  <motion.button
+                    type="button"
+                    onClick={() => openMessageCenter()}
+                    aria-label={t('nav.messages')}
+                    title={t('nav.messages')}
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.9 }}
+                    className={`
                       relative p-2 md:p-2.5 rounded-xl transition-all duration-200 group
                       ${
                         isFullyConnected
@@ -597,25 +606,18 @@ const Navbar: React.FC = () => {
                           : 'text-gray-400 dark:text-gray-500'
                       }
                     `}
-                      /* title={isFullyConnected ? '实时通知已连接' : '实时通知未连接'} */
-                    >
-                      <FiBell size={18} />
-                      {unreadCount.total > 0 && (
-                        <motion.div
-                          className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center font-medium"
-                          animate={{ scale: [1, 1.1, 1] }}
-                          transition={{ duration: 2, repeat: Infinity }}
-                        >
-                          {unreadCount.total > 99 ? '99+' : unreadCount.total}
-                        </motion.div>
-                      )}
-                      {/* WebSocket连接状态指示器 */}
-                      {/* <div className={`
-                      absolute bottom-0 right-0 w-2 h-2 rounded-full
-                      ${isFullyConnected ? 'bg-green-500' : 'bg-red-500'}
-                    `} /> */}
-                    </motion.button>
-                  </Link>
+                  >
+                    <FiBell size={18} />
+                    {unreadCount.total > 0 && (
+                      <motion.div
+                        className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center font-medium"
+                        animate={{ scale: [1, 1.1, 1] }}
+                        transition={{ duration: 2, repeat: Infinity }}
+                      >
+                        {unreadCount.total > 99 ? '99+' : unreadCount.total}
+                      </motion.div>
+                    )}
+                  </motion.button>
                 )}
 
                 {/* Theme selector */}

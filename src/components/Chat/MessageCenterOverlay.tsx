@@ -3,25 +3,27 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { Loader2, Plus, RefreshCw } from 'lucide-react';
 import { FiMessageCircle, FiBell, FiChevronLeft, FiX, FiCheck, FiRefreshCw } from 'react-icons/fi';
-import { useAuth } from '../hooks/useAuth';
+import { useAuth } from '../../hooks/useAuth';
 // 使用全局通知上下文，避免与 Navbar 各自实例不同步
-import { useNotificationContext } from '../contexts/useNotificationContext';
-import { useWebSocketNotifications } from '../hooks/useWebSocketNotifications';
-import { chatAPI, teamsAPI } from '../utils/api';
-import { apiCache } from '../utils/apiCache';
-import { DEFAULT_AVATAR_URL } from '../utils/avatar';
+import { useNotificationContext } from '../../contexts/useNotificationContext';
+import { useMessageCenter } from '../../contexts/useMessageCenter';
+import { useWebSocketNotifications } from '../../hooks/useWebSocketNotifications';
+import { chatAPI, teamsAPI } from '../../utils/api';
+import { apiCache } from '../../utils/apiCache';
+import { DEFAULT_AVATAR_URL } from '../../utils/avatar';
 import { useTranslation } from 'react-i18next';
 
-import MessageBubble from '../components/Chat/MessageBubble';
-import ChannelItem from '../components/Chat/ChannelItem';
-import ChannelSection from '../components/Chat/ChannelSection';
-import MessageInput from '../components/Chat/MessageInput';
-import NotificationCard from '../components/Notification/NotificationCard';
-import ChatLoadingOverlay from '../components/Chat/ChatLoadingOverlay';
-import PrivateMessageModal from '../components/Chat/PrivateMessageModal';
-import type { ChatChannel, ChatMessage, APINotification } from '../types';
-import { getNotificationAction } from '../utils/notificationText';
-import { getApiErrorStatus } from '../utils/typeGuards';
+import MessageRow from './MessageRow';
+import { shouldGroupWithPrevious } from './messageGrouping';
+import ChannelItem from './ChannelItem';
+import ChannelSection from './ChannelSection';
+import MessageInput from './MessageInput';
+import NotificationCard from '../Notification/NotificationCard';
+import ChatLoadingOverlay from './ChatLoadingOverlay';
+import PrivateMessageModal from './PrivateMessageModal';
+import type { ChatChannel, ChatMessage, APINotification } from '../../types';
+import { getNotificationAction } from '../../utils/notificationText';
+import { getApiErrorStatus } from '../../utils/typeGuards';
 import toast from 'react-hot-toast';
 
 // UTC时间转换为本地时间
@@ -103,12 +105,16 @@ const raiseMessageCursor = (store: Map<number, number>, channelId: number, messa
   if (messageId > (store.get(channelId) ?? 0)) store.set(channelId, messageId);
 };
 
+// overlay 关闭会卸载内容组件，这里记一下上次打开的频道，重新打开时直接回到它
+const lastSelectedChannel = { channelId: null as number | null };
+
 type ActiveTab = 'channels' | 'notifications';
 type ChannelSectionKey = 'public' | 'team' | 'private';
 
-const MessagesPage: React.FC = () => {
+const MessageCenterContent: React.FC = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { closeMessageCenter } = useMessageCenter();
   const { user, isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>('channels');
   const [channels, _setChannels] = useState<ChatChannel[]>([]);
@@ -727,12 +733,13 @@ const MessagesPage: React.FC = () => {
 
         setChannels(list);
 
-        // 没有选中频道时优先选官方频道，其次列表第一个
+        // 没有选中频道时优先回到上次打开的频道，其次官方频道，最后列表第一个
         if (!selectedChannelRef.current && list.length > 0) {
+          const preferred = list.find((ch) => ch.channel_id === lastSelectedChannel.channelId);
           const osuChannel = list.find(
             (ch) => ch.type === 'PUBLIC' && ch.name.toLowerCase().includes('osu')
           );
-          const channelToSelect = osuChannel || list[0];
+          const channelToSelect = preferred || osuChannel || list[0];
           void selectChannel(channelToSelect);
         }
       } catch (error) {
@@ -886,6 +893,7 @@ const MessagesPage: React.FC = () => {
     initialLoadRef.current = true;
     setSelectedChannel(inputChannel);
     selectedChannelRef.current = inputChannel;
+    lastSelectedChannel.channelId = inputChannel.channel_id;
     // 记录本次请求，用于竞态检测
     const requestToken = Symbol('channel-load');
     (selectChannelAndAddMessage as TokenizedCallback).currentToken = requestToken;
@@ -1057,6 +1065,7 @@ const MessagesPage: React.FC = () => {
     setChannelLoading(true);
     setSelectedChannel(inputChannel);
     selectedChannelRef.current = inputChannel;
+    lastSelectedChannel.channelId = inputChannel.channel_id;
     // 记录请求 token 用于竞态
     const requestToken = Symbol('channel-load');
     (selectChannel as TokenizedCallback).currentToken = requestToken;
@@ -1542,6 +1551,8 @@ const MessagesPage: React.FC = () => {
           await openNotificationChannel(action.channelId);
           break;
         case 'team':
+          // 跳去团队页时收起 overlay，否则会盖住目标页面
+          closeMessageCenter();
           navigate(`/teams/${action.teamId}`);
           break;
         case 'achievement':
@@ -1551,7 +1562,7 @@ const MessagesPage: React.FC = () => {
           break;
       }
     },
-    [navigate, openNotificationChannel]
+    [closeMessageCenter, navigate, openNotificationChannel]
   );
 
   const handleNotificationMarkAsRead = useCallback(
@@ -1991,352 +2002,358 @@ const MessagesPage: React.FC = () => {
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-56px)] items-center justify-center px-4 py-6 md:min-h-[calc(100vh-80px)] lg:px-6">
-      <div className="flex h-[calc(100dvh-9.5rem)] max-h-[860px] min-h-[520px] w-full max-w-7xl overflow-hidden rounded-xl border border-card bg-card shadow-sm">
-        {/* 侧边栏 */}
-        <AnimatePresence>
-          {showSidebar && (
-            <motion.aside
-              initial={{ x: isMobile ? -320 : 0, opacity: isMobile ? 0 : 1 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: isMobile ? -320 : 0, opacity: isMobile ? 0 : 1 }}
-              transition={{ duration: 0.25 }}
-              className={`flex w-80 flex-shrink-0 flex-col border-r border-card bg-card ${
-                isMobile ? 'fixed inset-y-0 left-0 z-50 h-screen' : 'relative h-full'
-              }`}
-            >
-              {/* 侧边栏头部 */}
-              <div className="border-b border-card px-3 py-3">
-                <div className="mb-3 flex items-center justify-between">
-                  <h1 className="text-lg font-bold text-gray-900 dark:text-white">
-                    {t('messages.sidebar.title')}
-                  </h1>
-                  {isMobile && (
-                    <button
-                      onClick={() => setShowSidebar(false)}
-                      aria-label={t('common.close')}
-                      className="rounded-md p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
-                    >
-                      <FiX size={18} />
-                    </button>
-                  )}
-                </div>
-
-                {/* 标签页切换 */}
-                <div className="flex gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-700">
-                  <button
-                    onClick={() => setActiveTab('channels')}
-                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-all duration-200 ${
-                      activeTab === 'channels'
-                        ? 'bg-white text-osu-pink shadow-sm dark:bg-gray-600'
-                        : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
-                    }`}
-                  >
-                    <FiMessageCircle size={15} />
-                    <span>{t('messages.sidebar.tabs.channels')}</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('notifications')}
-                    className={`relative flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-all duration-200 ${
-                      activeTab === 'notifications'
-                        ? 'bg-white text-osu-pink shadow-sm dark:bg-gray-600'
-                        : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
-                    }`}
-                  >
-                    <FiBell size={15} />
-                    <span>{t('messages.sidebar.tabs.notifications')}</span>
-                    {unreadCount.total > 0 && (
-                      <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-xs text-white">
-                        {unreadCount.total > 99 ? '99+' : unreadCount.total}
-                      </span>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* 内容区域 */}
-              <div className="flex min-h-0 flex-1 flex-col">
-                {activeTab === 'channels' ? (
-                  <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-                    {isLoading ? (
-                      <div className="flex items-center justify-center gap-2 px-3 py-8 text-xs font-medium text-gray-500 dark:text-gray-400">
-                        <Loader2 size={14} className="animate-spin text-osu-pink" />
-                        <span>{t('messages.sidebar.states.loading')}</span>
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        {/* 公共频道：刷新按钮挂在这一节的标题右侧 */}
-                        <ChannelSection
-                          title={t('messages.sidebar.sections.public')}
-                          count={channelGroups.public.length}
-                          expanded={!collapsedSections.public}
-                          onToggle={() => toggleSection('public')}
-                          emptyHint={t('messages.sidebar.states.noChannels')}
-                          action={
-                            <button
-                              type="button"
-                              onClick={refreshChannels}
-                              disabled={isRefreshingChannels}
-                              title={t('messages.sidebar.tooltips.refreshChannels')}
-                              aria-label={t('messages.sidebar.tooltips.refreshChannels')}
-                              className="mr-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:opacity-60 dark:hover:bg-gray-700 dark:hover:text-gray-200"
-                            >
-                              {isRefreshingChannels ? (
-                                <Loader2 size={13} className="animate-spin" />
-                              ) : (
-                                <RefreshCw size={13} />
-                              )}
-                            </button>
-                          }
-                        >
-                          {channelGroups.public.map((channel) => (
-                            <ChannelItem
-                              key={channel.channel_id}
-                              channel={channel}
-                              isSelected={selectedChannel?.channel_id === channel.channel_id}
-                              onClick={() => void selectChannel(channel)}
-                            />
-                          ))}
-                        </ChannelSection>
-
-                        <ChannelSection
-                          title={t('messages.sidebar.sections.team')}
-                          count={channelGroups.team.length}
-                          expanded={!collapsedSections.team}
-                          onToggle={() => toggleSection('team')}
-                          emptyHint={t('messages.sidebar.states.noTeamChannels')}
-                        >
-                          {channelGroups.team.map((channel) => (
-                            <ChannelItem
-                              key={channel.channel_id}
-                              channel={channel}
-                              isSelected={selectedChannel?.channel_id === channel.channel_id}
-                              onClick={() => void selectChannel(channel)}
-                            />
-                          ))}
-                        </ChannelSection>
-
-                        <ChannelSection
-                          title={t('messages.sidebar.sections.private')}
-                          count={channelGroups.private.length}
-                          expanded={!collapsedSections.private}
-                          onToggle={() => toggleSection('private')}
-                          emptyHint={t('messages.sidebar.states.noPrivateChannels')}
-                          action={
-                            <button
-                              type="button"
-                              onClick={() => setShowNewPMModal(true)}
-                              title={t('messages.sidebar.actions.newPrivateChat')}
-                              aria-label={t('messages.sidebar.actions.newPrivateChat')}
-                              className="mr-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-osu-pink dark:hover:bg-gray-700"
-                            >
-                              <Plus size={14} />
-                            </button>
-                          }
-                        >
-                          {channelGroups.private.map((channel) => (
-                            <ChannelItem
-                              key={channel.channel_id}
-                              channel={channel}
-                              isSelected={selectedChannel?.channel_id === channel.channel_id}
-                              onClick={() => void selectChannel(channel)}
-                            />
-                          ))}
-                        </ChannelSection>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  /* 通知列表 */
-                  <div className="flex min-h-0 flex-1 flex-col">
-                    <div className="flex items-center gap-1.5 px-1 pb-2">
-                      <button
-                        onClick={async () => {
-                          setIsRefreshingNotifications(true);
-                          try {
-                            await refresh();
-                          } finally {
-                            setIsRefreshingNotifications(false);
-                          }
-                        }}
-                        disabled={isRefreshingNotifications}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-500/10 px-2 py-1.5 text-xs font-medium text-blue-500 transition-colors hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                        title={t('messages.sidebar.tooltips.refreshNotifications')}
-                        aria-label={t('messages.sidebar.tooltips.refreshNotifications')}
-                      >
-                        {isRefreshingNotifications ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : (
-                          <FiRefreshCw size={13} />
-                        )}
-                        <span>
-                          {isRefreshingNotifications
-                            ? t('messages.sidebar.actions.refreshingNotifications')
-                            : t('messages.sidebar.actions.refreshNotifications')}
-                        </span>
-                      </button>
-
-                      <button
-                        onClick={batchMarkPrivateNotificationsAsRead}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-purple-500/10 px-2 py-1.5 text-xs font-medium text-purple-500 transition-colors hover:bg-purple-500/20"
-                        title={t('messages.sidebar.tooltips.markPrivateRead')}
-                        aria-label={t('messages.sidebar.tooltips.markPrivateRead')}
-                      >
-                        <FiCheck size={13} />
-                        <span>{t('messages.sidebar.actions.markPrivateRead')}</span>
-                      </button>
-                    </div>
-
-                    <div className="min-h-0 flex-1 overflow-y-auto">
-                      {isNotificationsLoading && (
-                        <div className="flex items-center justify-center gap-2 px-3 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">
-                          <Loader2 size={14} className="animate-spin text-osu-pink" />
-                          <span>{t('messages.sidebar.states.loadingNotifications')}</span>
-                        </div>
-                      )}
-
-                      {notifications.length === 0 ? (
-                        !isNotificationsLoading && (
-                          <div className="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400">
-                            {t('messages.sidebar.states.noNotifications')}
-                          </div>
-                        )
-                      ) : (
-                        <div className="space-y-1">
-                          <AnimatePresence initial={false}>
-                            {notifications.map((notification) => {
-                              const cachedSender =
-                                notification.source_user_id !== undefined
-                                  ? getUserInfoFromCache(notification.source_user_id)
-                                  : null;
-
-                              return (
-                                <NotificationCard
-                                  key={`notification-${notification.id}`}
-                                  notification={notification}
-                                  sender={{
-                                    name: cachedSender?.username,
-                                    // 缓存里是服务端返回的 avatar_url（无头像时已是默认头像），
-                                    // 不再拼 /users/{id}/avatar：该地址对无头像用户会 404
-                                    avatarUrl: cachedSender?.avatar_url,
-                                  }}
-                                  onMarkAsRead={handleNotificationMarkAsRead}
-                                  onTeamRequest={handleTeamRequest}
-                                  onActivate={activateNotification}
-                                />
-                              );
-                            })}
-                          </AnimatePresence>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </motion.aside>
-          )}
-        </AnimatePresence>
-
-        {/* 主内容区域 */}
-        <div className="relative flex h-full min-w-0 flex-1 flex-col">
-          {selectedChannel ? (
-            <>
-              {/* 聊天头部 */}
-              <div className="flex h-14 flex-shrink-0 items-center gap-2 border-b border-card px-3">
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-card">
+      {/* 侧边栏 */}
+      <AnimatePresence>
+        {showSidebar && (
+          <motion.aside
+            initial={{ x: isMobile ? -320 : 0, opacity: isMobile ? 0 : 1 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: isMobile ? -320 : 0, opacity: isMobile ? 0 : 1 }}
+            transition={{ duration: 0.25 }}
+            className={`flex w-80 flex-shrink-0 flex-col border-r border-default bg-card ${
+              isMobile
+                ? 'fixed inset-y-0 left-0 z-50 h-full max-w-[85vw]'
+                : 'relative h-full min-h-0'
+            }`}
+          >
+            {/* 侧边栏头部：标题 + 新建私聊 */}
+            <div className="flex h-[57px] flex-shrink-0 items-center justify-between border-b border-default px-4">
+              <h1 className="text-base font-bold text-text-primary">
+                {t('messages.sidebar.title')}
+              </h1>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowNewPMModal(true)}
+                  title={t('messages.sidebar.actions.newPrivateChat')}
+                  aria-label={t('messages.sidebar.actions.newPrivateChat')}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-black/[0.04] text-text-secondary transition-colors hover:bg-osu-pink/10 hover:text-osu-pink dark:bg-white/[0.06]"
+                >
+                  <Plus size={16} />
+                </button>
                 {isMobile && (
                   <button
-                    onClick={() => setShowSidebar(true)}
-                    className="rounded-md p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
-                    aria-label={t('messages.sidebar.openSidebar')}
+                    type="button"
+                    onClick={() => setShowSidebar(false)}
+                    aria-label={t('common.close')}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                   >
-                    <FiChevronLeft size={18} />
+                    <FiX size={18} />
                   </button>
                 )}
-                <div className="min-w-0">
-                  <h2 className="truncate font-semibold text-gray-900 dark:text-white">
+              </div>
+            </div>
+
+            {/* 标签页切换 */}
+            <div className="flex flex-shrink-0 gap-1 border-b border-default px-3 py-2">
+              <button
+                onClick={() => setActiveTab('channels')}
+                className={`flex h-[30px] flex-1 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  activeTab === 'channels'
+                    ? 'bg-osu-pink/10 text-osu-pink'
+                    : 'text-text-muted hover:bg-black/[0.03] hover:text-text-secondary dark:hover:bg-white/[0.04]'
+                }`}
+              >
+                <FiMessageCircle size={14} />
+                <span>{t('messages.sidebar.tabs.channels')}</span>
+              </button>
+              <button
+                onClick={() => setActiveTab('notifications')}
+                className={`flex h-[30px] flex-1 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  activeTab === 'notifications'
+                    ? 'bg-osu-pink/10 text-osu-pink'
+                    : 'text-text-muted hover:bg-black/[0.03] hover:text-text-secondary dark:hover:bg-white/[0.04]'
+                }`}
+              >
+                <FiBell size={14} />
+                <span>{t('messages.sidebar.tabs.notifications')}</span>
+                {unreadCount.total > 0 && (
+                  <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white">
+                    {unreadCount.total > 99 ? '99+' : unreadCount.total}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* 内容区域 */}
+            <div className="flex min-h-0 flex-1 flex-col">
+              {activeTab === 'channels' ? (
+                <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
+                  {isLoading ? (
+                    <div className="flex items-center justify-center gap-2 px-3 py-8 text-xs font-medium text-text-muted">
+                      <Loader2 size={14} className="animate-spin text-osu-pink" />
+                      <span>{t('messages.sidebar.states.loading')}</span>
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {/* 公共频道：刷新按钮挂在这一节的标题右侧 */}
+                      <ChannelSection
+                        title={t('messages.sidebar.sections.public')}
+                        count={channelGroups.public.length}
+                        expanded={!collapsedSections.public}
+                        onToggle={() => toggleSection('public')}
+                        emptyHint={t('messages.sidebar.states.noChannels')}
+                        action={
+                          <button
+                            type="button"
+                            onClick={refreshChannels}
+                            disabled={isRefreshingChannels}
+                            title={t('messages.sidebar.tooltips.refreshChannels')}
+                            aria-label={t('messages.sidebar.tooltips.refreshChannels')}
+                            className="mr-1.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:text-osu-pink disabled:opacity-60"
+                          >
+                            {isRefreshingChannels ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : (
+                              <RefreshCw size={12} />
+                            )}
+                          </button>
+                        }
+                      >
+                        {channelGroups.public.map((channel) => (
+                          <ChannelItem
+                            key={channel.channel_id}
+                            channel={channel}
+                            isSelected={selectedChannel?.channel_id === channel.channel_id}
+                            onClick={() => void selectChannel(channel)}
+                          />
+                        ))}
+                      </ChannelSection>
+
+                      <ChannelSection
+                        title={t('messages.sidebar.sections.team')}
+                        count={channelGroups.team.length}
+                        expanded={!collapsedSections.team}
+                        onToggle={() => toggleSection('team')}
+                        emptyHint={t('messages.sidebar.states.noTeamChannels')}
+                      >
+                        {channelGroups.team.map((channel) => (
+                          <ChannelItem
+                            key={channel.channel_id}
+                            channel={channel}
+                            isSelected={selectedChannel?.channel_id === channel.channel_id}
+                            onClick={() => void selectChannel(channel)}
+                          />
+                        ))}
+                      </ChannelSection>
+
+                      <ChannelSection
+                        title={t('messages.sidebar.sections.private')}
+                        count={channelGroups.private.length}
+                        expanded={!collapsedSections.private}
+                        onToggle={() => toggleSection('private')}
+                        emptyHint={t('messages.sidebar.states.noPrivateChannels')}
+                      >
+                        {channelGroups.private.map((channel) => (
+                          <ChannelItem
+                            key={channel.channel_id}
+                            channel={channel}
+                            isSelected={selectedChannel?.channel_id === channel.channel_id}
+                            onClick={() => void selectChannel(channel)}
+                          />
+                        ))}
+                      </ChannelSection>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* 通知列表 */
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="flex items-center gap-1.5 px-2 pb-2 pt-2.5">
+                    <button
+                      onClick={async () => {
+                        setIsRefreshingNotifications(true);
+                        try {
+                          await refresh();
+                        } finally {
+                          setIsRefreshingNotifications(false);
+                        }
+                      }}
+                      disabled={isRefreshingNotifications}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-osu-pink/10 px-2 py-1.5 text-[11px] font-semibold text-osu-pink transition-colors hover:bg-osu-pink/[0.16] disabled:cursor-not-allowed disabled:opacity-60"
+                      title={t('messages.sidebar.tooltips.refreshNotifications')}
+                      aria-label={t('messages.sidebar.tooltips.refreshNotifications')}
+                    >
+                      {isRefreshingNotifications ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <FiRefreshCw size={13} />
+                      )}
+                      <span>
+                        {isRefreshingNotifications
+                          ? t('messages.sidebar.actions.refreshingNotifications')
+                          : t('messages.sidebar.actions.refreshNotifications')}
+                      </span>
+                    </button>
+
+                    <button
+                      onClick={batchMarkPrivateNotificationsAsRead}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-black/[0.04] px-2 py-1.5 text-[11px] font-semibold text-text-secondary transition-colors hover:bg-black/[0.07] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]"
+                      title={t('messages.sidebar.tooltips.markPrivateRead')}
+                      aria-label={t('messages.sidebar.tooltips.markPrivateRead')}
+                    >
+                      <FiCheck size={13} />
+                      <span>{t('messages.sidebar.actions.markPrivateRead')}</span>
+                    </button>
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-y-auto px-2">
+                    {isNotificationsLoading && (
+                      <div className="flex items-center justify-center gap-2 px-3 py-3 text-xs font-medium text-text-muted">
+                        <Loader2 size={14} className="animate-spin text-osu-pink" />
+                        <span>{t('messages.sidebar.states.loadingNotifications')}</span>
+                      </div>
+                    )}
+
+                    {notifications.length === 0 ? (
+                      !isNotificationsLoading && (
+                        <div className="px-3 py-6 text-center text-xs text-text-muted">
+                          {t('messages.sidebar.states.noNotifications')}
+                        </div>
+                      )
+                    ) : (
+                      <div className="space-y-1 pb-2">
+                        <AnimatePresence initial={false}>
+                          {notifications.map((notification) => {
+                            const cachedSender =
+                              notification.source_user_id !== undefined
+                                ? getUserInfoFromCache(notification.source_user_id)
+                                : null;
+
+                            return (
+                              <NotificationCard
+                                key={`notification-${notification.id}`}
+                                notification={notification}
+                                sender={{
+                                  name: cachedSender?.username,
+                                  // 缓存里是服务端返回的 avatar_url（无头像时已是默认头像），
+                                  // 不再拼 /users/{id}/avatar：该地址对无头像用户会 404
+                                  avatarUrl: cachedSender?.avatar_url,
+                                }}
+                                onMarkAsRead={handleNotificationMarkAsRead}
+                                onTeamRequest={handleTeamRequest}
+                                onActivate={activateNotification}
+                              />
+                            );
+                          })}
+                        </AnimatePresence>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
+      {/* 主内容区域 */}
+      <div className="relative flex h-full min-w-0 flex-1 flex-col">
+        {selectedChannel ? (
+          <>
+            {/* 聊天头部 */}
+            <div className="flex h-14 flex-shrink-0 items-center gap-2 border-b border-default pl-5 pr-14">
+              {isMobile && (
+                <button
+                  onClick={() => setShowSidebar(true)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                  aria-label={t('messages.sidebar.openSidebar')}
+                >
+                  <FiChevronLeft size={18} />
+                </button>
+              )}
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <div className="flex items-baseline gap-2">
+                  <h2 className="truncate text-[15px] font-semibold leading-[18px] text-text-primary">
                     {selectedChannel.name}
                   </h2>
-                  <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-                    {selectedChannel.description ||
-                      (selectedChannel.type === 'PM'
-                        ? t('messages.sidebar.channelTypes.private')
-                        : selectedChannel.type === 'TEAM'
-                          ? t('messages.sidebar.channelTypes.team')
-                          : t('messages.sidebar.channelTypes.public'))}
-                  </p>
                 </div>
+                <p className="truncate text-[11px] leading-[14px] text-text-muted">
+                  {selectedChannel.description ||
+                    (selectedChannel.type === 'PM'
+                      ? t('messages.sidebar.channelTypes.private')
+                      : selectedChannel.type === 'TEAM'
+                        ? t('messages.sidebar.channelTypes.team')
+                        : t('messages.sidebar.channelTypes.public'))}
+                </p>
               </div>
+            </div>
 
-              {/* 消息列表 */}
-              <div
-                id="chat-message-scroll-container"
-                ref={scrollContainerRef}
-                className="min-h-0 flex-1 overflow-y-auto px-4 py-2"
-              >
-                {messages.map((message, index) => (
+            {/* 消息列表：Discord 风格，统一靠左，不做气泡 */}
+            <div
+              id="chat-message-scroll-container"
+              ref={scrollContainerRef}
+              className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+            >
+              {messages.length === 0 && (
+                <div className="flex h-full items-center justify-center text-xs text-text-muted">
+                  {t('messages.sidebar.noMessage')}
+                </div>
+              )}
+              {messages.map((message, index) => {
+                const previous = index > 0 ? messages[index - 1] : undefined;
+                return (
                   <div
                     key={`message-${message.message_id}-${message.channel_id}-${index}`}
                     data-message-id={message.message_id}
                   >
-                    <MessageBubble
+                    <MessageRow
                       message={message}
                       currentUser={user || undefined}
-                      isGrouped={false}
+                      isGrouped={shouldGroupWithPrevious(message, previous)}
                     />
                   </div>
-                ))}
-                <div ref={messagesEndRef} />
-              </div>
-
-              {/* 消息输入框 */}
-              <div className="flex-shrink-0">
-                <MessageInput
-                  onSendMessage={sendMessage}
-                  // 频道列表接口不返回 current_user_attributes，缺字段时必须按"可以发送"处理，
-                  // 只有服务端明确返回 false（被禁言等）才禁用输入框
-                  disabled={selectedChannel?.current_user_attributes?.can_message === false}
-                  placeholder={
-                    selectedChannel?.current_user_attributes?.can_message_error ||
-                    t('messages.chat.placeholder')
-                  }
-                  maxLength={selectedChannel?.message_length_limit || 1000}
-                />
-              </div>
-
-              {/* 切换频道时的加载遮罩：覆盖消息列表与发送区，保留顶部频道信息 */}
-              {showChannelOverlay && <ChatLoadingOverlay className="inset-x-0 top-14 bottom-0" />}
-            </>
-          ) : (
-            /* 未选择频道时的占位内容 */
-            <div className="flex flex-1 items-center justify-center px-6">
-              <div className="text-center">
-                {isMobile && (
-                  <button
-                    onClick={() => setShowSidebar(true)}
-                    className="mb-4 rounded-lg bg-osu-pink p-3 text-white"
-                    aria-label={t('messages.sidebar.openSidebar')}
-                  >
-                    <FiMessageCircle size={24} />
-                  </button>
-                )}
-                <h3 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">
-                  {t('messages.sidebar.selectPromptTitle')}
-                </h3>
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  {t('messages.sidebar.selectPromptDescription')}
-                </p>
-              </div>
+                );
+              })}
+              <div ref={messagesEndRef} />
             </div>
-          )}
-        </div>
+
+            {/* 消息输入框：保留现有设计，仅补频道相关的占位文案 */}
+            <div className="flex-shrink-0">
+              <MessageInput
+                onSendMessage={sendMessage}
+                // 频道列表接口不返回 current_user_attributes，缺字段时必须按"可以发送"处理，
+                // 只有服务端明确返回 false（被禁言等）才禁用输入框
+                disabled={selectedChannel?.current_user_attributes?.can_message === false}
+                placeholder={
+                  selectedChannel?.current_user_attributes?.can_message_error ||
+                  t('messages.chat.placeholderInChannel', { channel: selectedChannel.name })
+                }
+                maxLength={selectedChannel?.message_length_limit || 1000}
+              />
+            </div>
+
+            {/* 切换频道时的加载遮罩：覆盖消息列表与发送区，保留顶部频道信息 */}
+            {showChannelOverlay && <ChatLoadingOverlay className="inset-x-0 top-14 bottom-0" />}
+          </>
+        ) : (
+          /* 未选择频道时的占位内容 */
+          <div className="flex flex-1 items-center justify-center px-6">
+            <div className="text-center">
+              {isMobile && (
+                <button
+                  onClick={() => setShowSidebar(true)}
+                  className="mb-4 rounded-lg bg-osu-pink p-3 text-white"
+                  aria-label={t('messages.sidebar.openSidebar')}
+                >
+                  <FiMessageCircle size={24} />
+                </button>
+              )}
+              <h3 className="mb-2 text-base font-semibold text-text-primary">
+                {t('messages.sidebar.selectPromptTitle')}
+              </h3>
+              <p className="text-xs text-text-muted">
+                {t('messages.sidebar.selectPromptDescription')}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 移动端遮罩 */}
       {isMobile && showSidebar && (
-        <div
-          className="fixed inset-0 z-40 bg-black bg-opacity-50"
-          onClick={() => setShowSidebar(false)}
-        />
+        <div className="absolute inset-0 z-40 bg-black/40" onClick={() => setShowSidebar(false)} />
       )}
 
       {/* 新建私聊模态框 */}
@@ -2363,4 +2380,71 @@ const MessagesPage: React.FC = () => {
   );
 };
 
-export default MessagesPage;
+/**
+ * 消息中心改为 overlay 后的外壳：状态由 MessageCenterProvider 持有，
+ * 页面链接统一唤起它，不再占用路由。
+ */
+const MessageCenterOverlay: React.FC = () => {
+  const { t } = useTranslation();
+  const { isOpen, closeMessageCenter } = useMessageCenter();
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeMessageCenter();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+
+    // overlay 打开期间锁住页面滚动，避免背后内容跟着滚
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isOpen, closeMessageCenter]);
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm sm:p-6"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          onClick={closeMessageCenter}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Message center"
+        >
+          <motion.div
+            className="relative flex h-full w-full max-w-[1280px] flex-col overflow-hidden border-default bg-card shadow-2xl sm:h-[calc(100vh-3rem)] sm:max-h-[792px] sm:rounded-xl sm:border"
+            initial={{ opacity: 0, scale: 0.98, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.98, y: 8 }}
+            transition={{ duration: 0.18 }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {/* 关闭按钮：固定在面板右上角，盖在聊天头部右侧的空白区上 */}
+            <button
+              type="button"
+              onClick={closeMessageCenter}
+              title={t('common.close')}
+              aria-label={t('common.close')}
+              className="absolute right-3 top-3 z-[60] flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-black/[0.05] hover:text-text-primary dark:hover:bg-white/[0.08]"
+            >
+              <FiX size={18} />
+            </button>
+
+            <MessageCenterContent />
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+export default MessageCenterOverlay;

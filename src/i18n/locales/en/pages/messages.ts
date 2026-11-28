@@ -14,6 +14,7 @@ export const messagesPage = {
     },
     chat: {
       placeholder: 'Type a message...',
+      placeholderInChannel: 'Message {{channel}}...',
       send: 'Send',
       online: 'Online',
       offline: 'Offline',
@@ -100,6 +101,7 @@ export const messagesPage = {
         moderated: 'Moderated',
       },
       noMessage: 'No messages yet',
+      unreadCount: '{{count}} unread',
       avatarAlt: 'User avatar',
       openSidebar: 'Open channel list',
       selectPromptTitle: 'Select a channel to start chatting',

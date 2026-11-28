@@ -5,7 +5,6 @@ export const PRIVATE_PATHS = [
   /^\/register$/,
   /^\/password-reset$/,
   /^\/settings$/,
-  /^\/messages$/,
   /^\/oauth\/authorize$/,
   /^\/client-verifications\/create$/,
   /^\/teams\/create$/,
@@ -14,7 +13,7 @@ export const PRIVATE_PATHS = [
 
 const KNOWN_PATHS = [
   /^\/$/,
-  /^\/(?:login|register|password-reset|settings|rankings|teams|messages|how-to-join|beatmapsets)$/,
+  /^\/(?:login|register|password-reset|settings|rankings|teams|how-to-join|beatmapsets)$/,
   /^\/oauth\/authorize$/,
   /^\/client-verifications\/create$/,
   /^\/users\/[^/]+$/,

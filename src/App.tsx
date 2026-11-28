@@ -12,7 +12,6 @@ import RankingsPage from './views/RankingsPage';
 import TeamsPage from './views/TeamsPage';
 import TeamDetailPage from './views/TeamDetailPage';
 import CreateTeamPage from './views/CreateTeamPage';
-import MessagesPage from './views/MessagesPage';
 import HowToJoinPage from './views/HowToJoinPage';
 import BeatmapPage from './views/BeatmapPage';
 import BeatmapsetsPage from './views/BeatmapsetsPage';
@@ -44,7 +43,6 @@ function App({ router = 'browser', basename, location = '/' }: AppProps) {
           <Route path="teams/create" element={<CreateTeamPage />} />
           <Route path="teams/:teamId" element={<TeamDetailPage />} />
           <Route path="teams/:teamId/edit" element={<CreateTeamPage />} />
-          <Route path="messages" element={<MessagesPage />} />
           <Route path="how-to-join" element={<HowToJoinPage />} />
           <Route path="beatmaps/:beatmapId" element={<BeatmapPage />} />
           <Route path="beatmapsets/:beatmapsetId" element={<BeatmapPage />} />

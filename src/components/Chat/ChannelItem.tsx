@@ -1,5 +1,5 @@
 import React from 'react';
-import { FiHash, FiLock, FiMessageCircle, FiUsers } from 'react-icons/fi';
+import { Hash, Lock, MessageCircle, Users } from 'lucide-react';
 import type { ChatChannel } from '../../types';
 import { DEFAULT_AVATAR_URL, nextAvatarFallback } from '../../utils/avatar';
 import { useTranslation } from 'react-i18next';
@@ -17,11 +17,12 @@ const getInitial = (name: string): string => {
 };
 
 /**
- * 侧栏里的频道行：三种类型共用同一套布局（36px 图标位 + 标题 + 次要信息），
- * 只在图标位区分——
- * - 私聊：对方头像，取不到就用默认头像；
- * - 团队：频道 DTO 里没有可靠的团队头像，一律用团队图标；
- * - 公共/私有：`#` / 锁。
+ * 侧栏频道行：单行显示，不再展示消息概要。
+ *
+ * 图标位统一 24px——
+ * - 公频/团队：圆角方形底 + `#` / 团队图标（选中时底色换主题色）；
+ * - 私聊：对方圆形头像。
+ * 未读数气泡：公频用主题色，团队与私信用红色。
  */
 const ChannelItem: React.FC<ChannelItemProps> = ({ channel, isSelected, onClick }) => {
   const { t } = useTranslation();
@@ -40,21 +41,12 @@ const ChannelItem: React.FC<ChannelItemProps> = ({ channel, isSelected, onClick 
     setAvatarFailed(false);
   }, [primaryAvatar]);
 
-  const hasUnreadMessages = React.useMemo(() => {
-    if (channel.last_read_id !== undefined && channel.last_message_id !== undefined) {
-      return channel.last_read_id < channel.last_message_id;
-    }
-    return false;
+  const unreadCount = React.useMemo(() => {
+    const lastReadId = channel.last_read_id;
+    const lastMessageId = channel.last_message_id;
+    if (typeof lastReadId !== 'number' || typeof lastMessageId !== 'number') return 0;
+    return Math.max(0, lastMessageId - lastReadId);
   }, [channel.last_read_id, channel.last_message_id]);
-
-  const lastMessage = channel.recent_messages?.[0];
-
-  const preview = React.useMemo(() => {
-    if (!lastMessage) return channel.description || t('messages.sidebar.noMessage');
-    const senderName = lastMessage.sender?.username || t('messages.sidebar.unknownUser');
-    if (lastMessage.is_action) return `* ${senderName} ${lastMessage.content}`;
-    return `${senderName}: ${lastMessage.content}`;
-  }, [channel.description, lastMessage, t]);
 
   const handleAvatarError = () => {
     // 自定义头像 404 时退到默认头像；默认头像也挂了就放弃，改画首字母
@@ -66,98 +58,96 @@ const ChannelItem: React.FC<ChannelItemProps> = ({ channel, isSelected, onClick 
     setAvatarFailed(true);
   };
 
+  const iconTileClass = `flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md transition-colors ${
+    isSelected ? 'bg-osu-pink text-white' : 'bg-black/[0.06] text-text-muted dark:bg-white/[0.09]'
+  }`;
+
+  const renderChannelIcon = () => {
+    switch (channel.type) {
+      case 'TEAM':
+        return (
+          <span className={iconTileClass}>
+            <Users size={13} strokeWidth={2.4} />
+          </span>
+        );
+      case 'PRIVATE':
+        return (
+          <span className={iconTileClass}>
+            <Lock size={12} strokeWidth={2.4} />
+          </span>
+        );
+      case 'PUBLIC':
+        return (
+          <span className={iconTileClass}>
+            <Hash size={14} strokeWidth={2.6} />
+          </span>
+        );
+      default:
+        return (
+          <span className={iconTileClass}>
+            <MessageCircle size={13} strokeWidth={2.4} />
+          </span>
+        );
+    }
+  };
+
   const renderIcon = () => {
-    if (channel.type === 'PM' && avatarSrc && !avatarFailed) {
+    if (channel.type !== 'PM') return renderChannelIcon();
+
+    if (avatarSrc && !avatarFailed) {
       return (
         <img
           src={avatarSrc}
           alt={channel.name}
-          className="h-9 w-9 rounded-lg bg-gray-100 object-cover dark:bg-gray-700"
+          className="h-6 w-6 flex-shrink-0 rounded-full bg-black/[0.06] object-cover dark:bg-white/[0.09]"
           onError={handleAvatarError}
           draggable={false}
         />
       );
     }
 
-    if (channel.type === 'TEAM') {
-      // 拿不到可靠的团队头像，统一用团队图标，避免一半图片一半首字母
-      return (
-        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-osu-pink/15 text-osu-pink">
-          <FiUsers size={16} />
-        </span>
-      );
-    }
-
-    if (channel.type === 'PM') {
-      return (
-        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gray-500/15 text-sm font-semibold text-gray-600 dark:text-gray-300">
-          {getInitial(channel.name)}
-        </span>
-      );
-    }
-
-    switch (channel.type) {
-      case 'PUBLIC':
-        return (
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/15 text-blue-500">
-            <FiHash size={18} />
-          </span>
-        );
-      case 'PRIVATE':
-        return (
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-purple-500/15 text-purple-500">
-            <FiLock size={16} />
-          </span>
-        );
-      default:
-        return (
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gray-500/15 text-gray-500">
-            <FiMessageCircle size={16} />
-          </span>
-        );
-    }
+    return (
+      <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[11px] font-semibold text-text-secondary dark:bg-white/[0.09]">
+        {getInitial(channel.name)}
+      </span>
+    );
   };
+
+  // 公频用主题色气泡，团队与私信用红色气泡
+  const badgeClass =
+    channel.type === 'TEAM' || channel.type === 'PM' ? 'bg-red-500' : 'bg-osu-pink';
 
   return (
     <button
       type="button"
       onClick={onClick}
       aria-current={isSelected ? 'true' : undefined}
-      className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors ${
-        isSelected
-          ? 'bg-osu-pink/10 ring-1 ring-inset ring-osu-pink/20'
-          : 'hover:bg-gray-100 dark:hover:bg-gray-700/50'
+      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+        isSelected ? 'bg-osu-pink/20' : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
       }`}
     >
-      <span className="relative flex-shrink-0">{renderIcon()}</span>
+      {renderIcon()}
 
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5">
-          <span
-            className={`truncate text-sm ${
-              isSelected
-                ? 'font-semibold text-osu-pink'
-                : hasUnreadMessages
-                  ? 'font-semibold text-gray-900 dark:text-white'
-                  : 'font-medium text-gray-900 dark:text-white'
-            }`}
-          >
-            {channel.name}
-          </span>
-          {hasUnreadMessages && (
-            <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-osu-pink" />
-          )}
-        </span>
-        <span
-          className={`mt-0.5 block truncate text-xs ${
-            hasUnreadMessages
-              ? 'font-medium text-gray-700 dark:text-gray-200'
-              : 'text-gray-500 dark:text-gray-400'
-          }`}
-        >
-          {preview}
-        </span>
+      <span
+        className={`min-w-0 flex-1 truncate text-[13px] leading-4 ${
+          isSelected
+            ? 'font-semibold text-text-primary'
+            : unreadCount > 0
+              ? 'font-semibold text-text-primary'
+              : 'font-medium text-text-secondary'
+        }`}
+      >
+        {channel.name}
       </span>
+
+      {unreadCount > 0 && (
+        <span
+          className={`flex h-[18px] min-w-[18px] flex-shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none text-white ${badgeClass}`}
+          aria-label={t('messages.sidebar.unreadCount', { count: unreadCount })}
+        >
+          {unreadCount > 99 ? '99+' : unreadCount}
+        </span>
+      )}
     </button>
   );
 };

@@ -14,6 +14,7 @@ export const messagesPage = {
     },
     chat: {
       placeholder: '输入消息...',
+      placeholderInChannel: '发送消息到 {{channel}}…',
       send: '发送',
       online: '在线',
       offline: '离线',
@@ -100,6 +101,7 @@ export const messagesPage = {
         moderated: '管制频道',
       },
       noMessage: '暂无消息',
+      unreadCount: '{{count}} 条未读',
       avatarAlt: '用户头像',
       openSidebar: '打开频道列表',
       selectPromptTitle: '选择一个频道开始聊天',

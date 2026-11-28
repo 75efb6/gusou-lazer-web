@@ -8,8 +8,6 @@ const robots = (): MetadataRoute.Robots => ({
     disallow: [
       '/en/settings',
       '/zh/settings',
-      '/en/messages',
-      '/zh/messages',
       '/en/oauth/',
       '/zh/oauth/',
     ],
