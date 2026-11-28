@@ -1,14 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { notificationsAPI } from '../utils/api';
+import { apiCache } from '../utils/apiCache';
 import { API_BASE_URL } from '../utils/api/baseUrl';
 import { isRecord } from '../utils/typeGuards';
-import type {
-  SocketMessage,
-  NotificationEvent,
-  APINotification,
-  ChatMessage,
-  User,
-} from '../types';
+import { isChannelNotification, normalizeNotification } from '../utils/notificationNormalize';
+import { getNotificationDisplay, toToastText } from '../utils/notificationText';
+import type { SocketMessage, APINotification, ChatMessage, User } from '../types';
 import { showCustomToast } from '../components/customToastUtils';
 
 // 生成唯一通知 ID 的函数
@@ -53,52 +51,9 @@ const toNumberValue = (value: unknown): number =>
   typeof value === 'number' ? value : Number(value ?? 0);
 const toBooleanValue = (value: unknown): boolean =>
   typeof value === 'boolean' ? value : Boolean(value);
-const getTitleFromDetails = (details: unknown): string | undefined => {
-  if (!isRecord(details)) return undefined;
-  return typeof details.title === 'string' ? details.title : undefined;
-};
+const getCachedUserName = (userId: number | undefined): string | undefined =>
+  userId === undefined ? undefined : apiCache.getCachedUser(userId)?.username;
 
-interface NotificationDetails extends Record<string, unknown> {
-  type?: string;
-  title?: string;
-  cover_url?: string;
-}
-
-interface NotificationPayload {
-  category?: unknown;
-  name?: unknown;
-  created_at?: unknown;
-  object_type?: unknown;
-  object_id?: unknown;
-  id?: unknown;
-  source_user_id?: unknown;
-  is_read?: unknown;
-  details?: NotificationDetails;
-}
-
-const toNotificationDetails = (value: unknown): NotificationDetails => {
-  if (!isRecord(value)) return {};
-  return {
-    type: typeof value.type === 'string' ? value.type : undefined,
-    title: typeof value.title === 'string' ? value.title : undefined,
-    cover_url: typeof value.cover_url === 'string' ? value.cover_url : undefined,
-  };
-};
-
-const toNotificationPayload = (value: unknown): NotificationPayload | null => {
-  if (!isRecord(value)) return null;
-  return {
-    category: value.category,
-    name: value.name,
-    created_at: value.created_at,
-    object_type: value.object_type,
-    object_id: value.object_id,
-    id: value.id,
-    source_user_id: value.source_user_id,
-    is_read: value.is_read,
-    details: toNotificationDetails(value.details),
-  };
-};
 const toChatMessage = (value: unknown): ChatMessage | null => {
   if (!isRecord(value)) return null;
   if (
@@ -202,6 +157,7 @@ export const useWebSocketNotifications = ({
   onNewNotification,
   onChannelEvent,
 }: UseWebSocketNotificationsProps) => {
+  const { t } = useTranslation();
   const [isConnected, setIsConnected] = useState(globalIsConnected);
   const [connectionError, setConnectionError] = useState<string | null>(globalConnectionError);
   const wsRef = useRef<WebSocket | null>(null);
@@ -225,7 +181,7 @@ export const useWebSocketNotifications = ({
     if (endpointCacheRef.current) return endpointCacheRef.current;
     try {
       const response = await notificationsAPI.getNotifications();
-      endpointCacheRef.current = response.notification_endpoint;
+      endpointCacheRef.current = response.notification_endpoint || null;
       globalEndpointCache = endpointCacheRef.current;
       return endpointCacheRef.current;
     } catch (error) {
@@ -326,250 +282,60 @@ export const useWebSocketNotifications = ({
           dispatchChatMessage(chatMessage);
         }
 
-        // 处理新通知
+        // 处理新通知（旧事件名，data 形状与 new 一致）
         else if (message.event === 'new_private_notification') {
-          const notificationEvent = message as NotificationEvent;
-          if (notificationEvent.data) {
-            // 检查是否是自己的消息，如果是则不显示通知
-            if (
-              notificationEvent.data.source_user_id &&
-              currentUser &&
-              notificationEvent.data.source_user_id === currentUser.id
-            ) {
-              console.log(
-                `✓ 过滤自己的私人通知: ${notificationEvent.data.source_user_id}, 当前用户ID: ${currentUser.id}`
-              );
-              return;
-            }
+          const notification = normalizeNotification(message.data, {
+            fallbackId: generateUniqueNotificationId(),
+          });
+          if (!notification) return;
 
-            const notification: APINotification = {
-              id: generateUniqueNotificationId(),
-              name: notificationEvent.data.name,
-              created_at: new Date().toISOString(),
-              object_type: notificationEvent.data.object_type,
-              object_id: notificationEvent.data.object_id.toString(),
-              source_user_id: notificationEvent.data.source_user_id,
-              is_read: false,
-              details: notificationEvent.data.details,
-            };
-
-            dispatchNotification(notification);
-
-            // 显示自定义通知提示
-            const notificationTitle = getNotificationTitle(notification);
-            if (notificationTitle) {
-              showCustomToast({
-                title: notificationTitle,
-                message: '您有新的通知',
-                sourceUserId: notification.source_user_id,
-                type: 'default',
-              });
-            }
+          if (
+            isChannelNotification(notification) &&
+            notification.source_user_id !== undefined &&
+            notification.source_user_id === currentUser?.id
+          ) {
+            return;
           }
+
+          dispatchNotification(notification);
+          const senderName = getCachedUserName(notification.source_user_id);
+          showCustomToast({
+            ...toToastText(getNotificationDisplay(t, notification, senderName)),
+            sourceUserId: notification.source_user_id,
+            type: 'default',
+          });
         }
 
-        // 处理新的通知事件（包括私聊通知）
+        // 处理新通知事件：私聊、团队消息、成就解锁、团队申请都在这里
         else if (message.event === 'new') {
-          console.log('处理新通知事件:', message);
+          // 服务端推送的 data 带真实 notification id，必须原样保留：
+          // 标记已读按这个 id 匹配 user_notifications.notification_id，
+          // 以前用伪造 id，导致 mark-read 永远是空操作。
+          const notification = normalizeNotification(message.data, {
+            fallbackId: generateUniqueNotificationId(),
+          });
+          if (!notification) return;
 
-          const data = toNotificationPayload(message.data);
-          if (data) {
-            // 根据频道类型创建相应的通知
-            if (data.category === 'channel' && data.name === 'channel_message') {
-              const channelType = data.details?.type?.toLowerCase();
-              console.log(`检测到频道通知，类型: ${channelType}`, data);
-
-              let notificationName = 'channel_message';
-              let defaultTitle = '频道消息';
-
-              // 根据频道类型设置通知名称和默认标题
-              switch (channelType) {
-                case 'pm':
-                  notificationName = 'channel_message';
-                  defaultTitle = '私聊消息';
-                  break;
-                case 'team':
-                  notificationName = 'channel_team';
-                  defaultTitle = '团队消息';
-                  break;
-                case 'public':
-                  notificationName = 'channel_public';
-                  defaultTitle = '公共频道';
-                  break;
-                case 'private':
-                  notificationName = 'channel_private';
-                  defaultTitle = '私有频道';
-                  break;
-                case 'multiplayer':
-                  notificationName = 'channel_multiplayer';
-                  defaultTitle = '多人游戏';
-                  break;
-                case 'spectator':
-                  notificationName = 'channel_spectator';
-                  defaultTitle = '观战频道';
-                  break;
-                case 'temporary':
-                  notificationName = 'channel_temporary';
-                  defaultTitle = '临时频道';
-                  break;
-                case 'group':
-                  notificationName = 'channel_group';
-                  defaultTitle = '群组频道';
-                  break;
-                case 'system':
-                  notificationName = 'channel_system';
-                  defaultTitle = '系统频道';
-                  break;
-                case 'announce':
-                  notificationName = 'channel_announce';
-                  defaultTitle = '公告频道';
-                  break;
-                default:
-                  notificationName = 'channel_message';
-                  defaultTitle = '频道消息';
-                  break;
-              }
-
-              const notification: APINotification = {
-                id: generateUniqueNotificationId(),
-                name: notificationName,
-                created_at: toStringValue(data.created_at || new Date().toISOString()),
-                object_type: toStringValue(data.object_type || 'channel'),
-                object_id: toStringValue(data.object_id || data.id),
-                source_user_id:
-                  typeof data.source_user_id === 'number' ? data.source_user_id : undefined,
-                is_read: toBooleanValue(data.is_read),
-                details: {
-                  type: data.details?.type || channelType || 'unknown',
-                  title: data.details?.title || defaultTitle,
-                  cover_url: data.details?.cover_url || '',
-                },
-              };
-
-              console.log(
-                `创建${defaultTitle}通知对象:`,
-                notification,
-                '根据source_user_id判断是不是自己消息 - source_user_id:',
-                notification.source_user_id
-              );
-
-              // 检查是否是自己的消息，如果是则不创建通知
-              if (
-                notification.source_user_id &&
-                currentUser &&
-                notification.source_user_id === currentUser.id
-              ) {
-                console.log(
-                  `✓ 在WebSocket层过滤自己的消息通知: ${notification.id}, 发送者ID: ${notification.source_user_id}, 当前用户ID: ${currentUser.id}`
-                );
-                return; // 直接返回，不调用 onNewNotification
-              }
-
-              console.log(`✓ 准备发送他人的消息通知: ${notification.id}`);
-              dispatchNotification(notification);
-
-              // 显示自定义通知提示
-              const notificationTitle = getNotificationTitle(notification);
-              if (notificationTitle) {
-                const toastType =
-                  channelType === 'pm'
-                    ? 'pm'
-                    : channelType === 'team'
-                      ? 'team'
-                      : channelType === 'public'
-                        ? 'public'
-                        : 'default';
-
-                let toastMessage = '';
-                switch (channelType) {
-                  case 'pm': {
-                    // 显示实际的消息内容
-                    const messageContent = getTitleFromDetails(data.details);
-                    if (
-                      messageContent &&
-                      messageContent.length > 0 &&
-                      messageContent !== '来自用户'
-                    ) {
-                      // 如果消息被截断，显示提示
-                      if (messageContent.length >= 36) {
-                        toastMessage = `${messageContent}... (可能有更多内容)`;
-                      } else {
-                        toastMessage = messageContent;
-                      }
-                    } else {
-                      toastMessage = '发送了一条私聊消息';
-                    }
-                    break;
-                  }
-                  case 'team': {
-                    const teamMessage = getTitleFromDetails(data.details);
-                    toastMessage = teamMessage || '在团队频道发送了消息';
-                    break;
-                  }
-                  case 'public': {
-                    const publicMessage = getTitleFromDetails(data.details);
-                    toastMessage = publicMessage || '在公共频道发送了消息';
-                    break;
-                  }
-                  default: {
-                    const generalMessage = getTitleFromDetails(data.details);
-                    toastMessage = generalMessage || '发送了一条消息';
-                    break;
-                  }
-                }
-
-                showCustomToast({
-                  title: channelType === 'pm' ? '新私聊消息' : notificationTitle,
-                  message: toastMessage,
-                  sourceUserId: notification.source_user_id,
-                  type: toastType,
-                });
-              }
-            }
-            // 其他类型的通知
-            else {
-              console.log('检测到其他类型通知:', data);
-
-              const notification: APINotification = {
-                id: generateUniqueNotificationId(),
-                name: toStringValue(data.name || 'unknown'),
-                created_at: toStringValue(data.created_at || new Date().toISOString()),
-                object_type: toStringValue(data.object_type || 'unknown'),
-                object_id: toStringValue(data.object_id || data.id),
-                source_user_id:
-                  typeof data.source_user_id === 'number' ? data.source_user_id : undefined,
-                is_read: toBooleanValue(data.is_read),
-                details: data.details || {},
-              };
-
-              console.log('创建通用通知对象:', notification);
-
-              // 检查是否是自己的消息，如果是则不显示通知
-              if (
-                notification.source_user_id &&
-                currentUser &&
-                notification.source_user_id === currentUser.id
-              ) {
-                console.log(
-                  `✓ 过滤自己的通用通知: ${notification.id}, 发送者ID: ${notification.source_user_id}`
-                );
-                return;
-              }
-
-              dispatchNotification(notification);
-
-              // 显示自定义通用通知提示
-              const notificationTitle = getNotificationTitle(notification);
-              if (notificationTitle) {
-                showCustomToast({
-                  title: notificationTitle,
-                  message: '您有新的通知',
-                  sourceUserId: notification.source_user_id,
-                  type: 'default',
-                });
-              }
-            }
+          if (
+            isChannelNotification(notification) &&
+            notification.source_user_id !== undefined &&
+            notification.source_user_id === currentUser?.id
+          ) {
+            return;
           }
+
+          dispatchNotification(notification);
+
+          const detailType = notification.details.type;
+          const toastType: 'pm' | 'team' | 'default' =
+            detailType === 'pm' ? 'pm' : detailType === 'team' ? 'team' : 'default';
+          const senderName = getCachedUserName(notification.source_user_id);
+
+          showCustomToast({
+            ...toToastText(getNotificationDisplay(t, notification, senderName)),
+            sourceUserId: notification.source_user_id,
+            type: toastType,
+          });
         }
 
         // 处理错误消息
@@ -581,7 +347,7 @@ export const useWebSocketNotifications = ({
         console.error('Failed to parse WebSocket message:', error);
       }
     },
-    [onNewMessage, onNewNotification, currentUser]
+    [onNewMessage, onNewNotification, currentUser, t]
   );
 
   // 重新绑定处理函数（单例复用）
@@ -641,50 +407,6 @@ export const useWebSocketNotifications = ({
       // 连接关闭交由 disconnect()（认证失效或真正卸载）管理。
     };
   }, [onNewMessage, onNewNotification, onChannelEvent]);
-
-  // 获取通知标题
-  const getNotificationTitle = (notification: APINotification): string => {
-    switch (notification.name) {
-      case 'team_application_store':
-        return `${notification.details.title} 申请加入团队`;
-      case 'team_application_accept':
-        return `您的团队申请已被接受`;
-      case 'team_application_reject':
-        return `您的团队申请已被拒绝`;
-      case 'channel_message':
-        // 根据类型显示不同的标题
-        if (notification.details?.type === 'pm') {
-          return `新私聊消息: ${notification.details.title || '来自用户'}`;
-        } else if (notification.details?.type === 'team') {
-          return `新团队消息: ${notification.details.title || '团队频道'}`;
-        }
-        return `新私聊消息`;
-      case 'channel_team':
-        return `新团队消息: ${notification.details?.title || '团队频道'}`;
-      case 'channel_public':
-        return `新公共频道消息: ${notification.details?.title || '公共频道'}`;
-      case 'channel_private':
-        return `新私有频道消息: ${notification.details?.title || '私有频道'}`;
-      case 'channel_multiplayer':
-        return `新多人游戏消息: ${notification.details?.title || '多人游戏'}`;
-      case 'channel_spectator':
-        return `新观战频道消息: ${notification.details?.title || '观战频道'}`;
-      case 'channel_temporary':
-        return `新临时频道消息: ${notification.details?.title || '临时频道'}`;
-      case 'channel_group':
-        return `新群组消息: ${notification.details?.title || '群组频道'}`;
-      case 'channel_system':
-        return `新系统消息: ${notification.details?.title || '系统频道'}`;
-      case 'channel_announce':
-        return `新公告: ${notification.details?.title || '公告频道'}`;
-      default:
-        // 尝试从details中获取更有意义的标题
-        if (notification.details?.title) {
-          return `新通知: ${notification.details.title}`;
-        }
-        return '新通知';
-    }
-  };
 
   // WebSocket连接
   const connect = useCallback(async () => {

@@ -8,10 +8,10 @@ export interface NotificationContextValue {
   isConnected: boolean;
   chatConnected: boolean;
   connectionError: string | null;
-  markAsRead: (id: number) => Promise<void> | void;
+  markAsRead: (id: number) => Promise<void>;
   removeNotification: (id: number) => void;
-  removeNotificationByObject: (objectId: string, objectType: string) => Promise<void> | void;
-  refresh: () => void;
+  removeNotificationByObject: (objectId: string, objectType: string) => Promise<void>;
+  refresh: () => Promise<void>;
 }
 
 export const NotificationContext = React.createContext<NotificationContextValue | null>(null);

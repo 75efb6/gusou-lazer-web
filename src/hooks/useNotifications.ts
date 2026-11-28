@@ -1,402 +1,234 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { notificationsAPI } from '../utils/api';
 import { apiCache } from '../utils/apiCache';
+import { isChannelNotification } from '../utils/notificationNormalize';
 import { useWebSocketNotifications } from './useWebSocketNotifications';
 import type { UnreadCount, APINotification, User } from '../types';
 
-export const useNotifications = (isAuthenticated: boolean, currentUser?: User | null) => {
-  const [unreadCount, setUnreadCount] = useState<UnreadCount>({
-    total: 0,
-    team_requests: 0,
-    private_messages: 0,
+const EMPTY_UNREAD_COUNT: UnreadCount = {
+  total: 0,
+  team_requests: 0,
+  private_messages: 0,
+  friend_requests: 0,
+};
+
+/**
+ * 未读数只从当前列表推导。以前每个改动点各写一份 switch，后端新增类型
+ * （成就解锁、channel_team）必然漏加，`total` 又由三项相加得出，徽章会长期偏低。
+ */
+const computeUnreadCount = (notifications: APINotification[]): UnreadCount => {
+  const unread = notifications.filter((notification) => !notification.is_read);
+  const countOf = (predicate: (notification: APINotification) => boolean) =>
+    unread.filter(predicate).length;
+
+  const teamRequests = countOf((notification) => notification.name.startsWith('team_application'));
+  const privateMessages = countOf(
+    (notification) =>
+      notification.name === 'channel_message' || notification.name === 'channel_team'
+  );
+
+  return {
+    total: unread.length,
+    team_requests: teamRequests,
+    private_messages: privateMessages,
     friend_requests: 0,
-  });
+  };
+};
+
+export const useNotifications = (isAuthenticated: boolean, currentUser?: User | null) => {
+  const [unreadCount, setUnreadCount] = useState<UnreadCount>(EMPTY_UNREAD_COUNT);
   const [notifications, setNotifications] = useState<APINotification[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  // 处理新通知
+  // 回调里要读最新列表/用户，但不能把它们塞进依赖数组：那会让 markAsRead
+  // 等在每次列表变化后重建，并让 refresh 抓住首帧闭包（刷新直接清空的根因）。
+  const notificationsRef = useRef<APINotification[]>([]);
+  const currentUserIdRef = useRef<number | null>(currentUser?.id ?? null);
+
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+
+  useEffect(() => {
+    currentUserIdRef.current = currentUser?.id ?? null;
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    setUnreadCount(computeUnreadCount(notifications));
+  }, [notifications]);
+
+  const applyNotifications = useCallback(
+    (updater: (previous: APINotification[]) => APINotification[]) => {
+      setNotifications((previous) => {
+        const next = updater(previous);
+        notificationsRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
+
   const handleNewNotification = useCallback(
     (notification: APINotification) => {
-      console.log('收到新通知:', {
-        id: notification.id,
-        source_user_id: notification.source_user_id,
-        current_user_id: currentUser?.id,
-        name: notification.name,
-      });
-
-      // 检查是否是自己的消息，如果是则忽略通知
+      // 只过滤自己发出的频道消息回声。成就解锁、团队申请结果的通知
+      // source_user_id 本来就是当前用户，过滤掉会让它们永远不实时出现。
       if (
-        notification.source_user_id &&
-        currentUser &&
-        notification.source_user_id === currentUser.id
+        isChannelNotification(notification) &&
+        notification.source_user_id !== undefined &&
+        notification.source_user_id === currentUserIdRef.current
       ) {
-        console.log(
-          `✓ 忽略自己的消息通知:`,
-          notification.id,
-          '发送者ID:',
-          notification.source_user_id,
-          '当前用户ID:',
-          currentUser.id
-        );
         return;
       }
 
-      console.log('✓ 处理他人的消息通知:', notification.id);
-
-      // 预获取用户信息以便在UI中显示正确的用户名
-      if (notification.source_user_id && !apiCache.hasCachedUser(notification.source_user_id)) {
-        console.log('预获取通知相关用户信息:', notification.source_user_id);
+      if (
+        notification.source_user_id !== undefined &&
+        !apiCache.hasCachedUser(notification.source_user_id)
+      ) {
         apiCache.getUser(notification.source_user_id).catch((error) => {
           console.error('预获取用户信息失败:', error);
         });
       }
 
-      setNotifications((prev) => {
-        // 改进的去重逻辑：基于 object_id, object_type 和 source_user_id 进行去重
-        const isDuplicate = prev.some((n) => {
-          // 如果 ID 完全相同
-          if (n.id === notification.id) return true;
-
-          // 如果是相同类型的通知，具有相同的对象和发送者
-          if (
-            n.object_id === notification.object_id &&
-            n.object_type === notification.object_type &&
-            n.name === notification.name &&
-            n.source_user_id === notification.source_user_id
-          ) {
-            return true;
-          }
-
-          return false;
-        });
-
-        if (isDuplicate) {
-          console.log(
-            '检测到重复通知，跳过添加:',
-            notification.id,
-            notification.object_id,
-            notification.name
-          );
-          return prev;
+      applyNotifications((previous) => {
+        if (previous.some((item) => item.id === notification.id)) {
+          return previous;
         }
-
-        console.log(
-          '添加新通知:',
-          notification.id,
-          notification.object_id,
-          notification.name,
-          '发送者:',
-          notification.source_user_id
-        );
-        return [notification, ...prev];
-      });
-
-      // 更新未读数量
-      setUnreadCount((prev) => {
-        const newCount = { ...prev };
-
-        // 根据通知类型增加相应计数
-        switch (notification.name) {
-          case 'team_application_store':
-          case 'team_application_accept':
-          case 'team_application_reject':
-            newCount.team_requests++;
-            break;
-          case 'channel_message':
-            newCount.private_messages++;
-            break;
-          default:
-            break;
-        }
-
-        newCount.total =
-          newCount.team_requests + newCount.private_messages + newCount.friend_requests;
-        return newCount;
+        return [notification, ...previous];
       });
     },
-    [currentUser]
+    [applyNotifications]
   );
 
-  // 使用WebSocket连接
   const { isConnected, connectionError } = useWebSocketNotifications({
     isAuthenticated,
     currentUser,
     onNewNotification: handleNewNotification,
   });
 
-  // 获取初始通知数据
   const fetchNotifications = useCallback(
-    async (force: boolean = false) => {
+    async (force: boolean = false, silent: boolean = false) => {
       if (!isAuthenticated) {
-        setUnreadCount({
-          total: 0,
-          team_requests: 0,
-          private_messages: 0,
-          friend_requests: 0,
-        });
-        setNotifications([]);
         return;
       }
 
-      // 如果不是强制刷新且已有数据，跳过
-      if (!force && notifications.length > 0) {
+      if (!force && notificationsRef.current.length > 0) {
         return;
       }
 
-      try {
+      // 静默拉取用于兜底轮询：不点亮界面上的加载态，否则每分钟闪一次
+      if (!silent) {
         setIsLoading(true);
-
-        // 使用分组去重的 API 获取通知
+      }
+      try {
         const response = await notificationsAPI.getGroupedNotifications();
+        applyNotifications(() => response.notifications);
 
-        setNotifications(response.notifications || []);
-
-        // 预获取所有通知相关的用户信息
         const userIdsToFetch = new Set<number>();
-        (response.notifications || []).forEach((notification: APINotification) => {
-          if (notification.source_user_id && !apiCache.hasCachedUser(notification.source_user_id)) {
+        response.notifications.forEach((notification) => {
+          if (
+            notification.source_user_id !== undefined &&
+            !apiCache.hasCachedUser(notification.source_user_id)
+          ) {
             userIdsToFetch.add(notification.source_user_id);
           }
         });
 
         if (userIdsToFetch.size > 0) {
-          console.log(`预获取通知相关用户信息: ${userIdsToFetch.size}个用户`);
           apiCache.getUsers(Array.from(userIdsToFetch)).catch((error) => {
             console.error('批量获取通知用户信息失败:', error);
           });
         }
-
-        // 计算未读数量
-        const teamRequestCount = response.notifications.filter(
-          (n: APINotification) =>
-            [
-              'team_application_store',
-              'team_application_accept',
-              'team_application_reject',
-            ].includes(n.name) && !n.is_read
-        ).length;
-
-        const privateMessageCount = response.notifications.filter(
-          (n: APINotification) => n.name === 'channel_message' && !n.is_read
-        ).length;
-
-        const friendRequestCount = 0; // 暂时没有好友请求
-
-        setUnreadCount({
-          team_requests: teamRequestCount,
-          private_messages: privateMessageCount,
-          friend_requests: friendRequestCount,
-          total: teamRequestCount + privateMessageCount + friendRequestCount,
-        });
       } catch (error) {
         console.error('获取通知失败:', error);
       } finally {
-        setIsLoading(false);
+        if (!silent) {
+          setIsLoading(false);
+        }
       }
     },
-    [isAuthenticated]
+    [isAuthenticated, applyNotifications]
   );
 
   // 初始加载
   useEffect(() => {
     if (isAuthenticated) {
-      fetchNotifications(true); // 强制刷新初始数据
+      void fetchNotifications(true);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, fetchNotifications]);
 
-  // 定期刷新（当WebSocket未连接时）
+  // 登出时清空。不要放在 fetchNotifications 里：isAuthenticated 的瞬时抖动
+  // 会把列表整个抹掉，而刷新按钮又不会重新拉取。
   useEffect(() => {
-    if (!isConnected && isAuthenticated) {
-      const interval = setInterval(() => fetchNotifications(true), 60000); // 增加到60秒，减少频率
-      return () => clearInterval(interval);
+    if (!isAuthenticated) {
+      applyNotifications(() => []);
     }
-  }, [isConnected, isAuthenticated]);
+  }, [isAuthenticated, applyNotifications]);
 
-  // 手动刷新
-  const refresh = useCallback(() => {
-    fetchNotifications(true);
-  }, []);
+  // WebSocket 未连接时的兜底轮询
+  useEffect(() => {
+    if (isConnected || !isAuthenticated) {
+      return;
+    }
+    const interval = setInterval(() => void fetchNotifications(true, true), 60000);
+    return () => clearInterval(interval);
+  }, [isConnected, isAuthenticated, fetchNotifications]);
 
-  // 标记通知为已读
+  const refresh = useCallback(async () => {
+    await fetchNotifications(true);
+  }, [fetchNotifications]);
+
+  // 标记已读：后端只返回未读，本地同步移除，卡片由页面做渐隐
   const markAsRead = useCallback(
     async (notificationId: number) => {
+      const target = notificationsRef.current.find((item) => item.id === notificationId);
+      if (target?.is_read) {
+        return;
+      }
+
       try {
-        console.log(`标记通知 ${notificationId} 为已读`);
-
-        // 先找到要标记的通知
-        const targetNotification = notifications.find((n) => n.id === notificationId);
-        if (!targetNotification) {
-          console.log(`通知 ${notificationId} 不存在，跳过处理`);
-          return;
-        }
-
-        if (targetNotification.is_read) {
-          console.log(`通知 ${notificationId} 已经是已读状态，跳过API调用`);
-          return;
-        }
-
-        // 调用API标记为已读
         await notificationsAPI.markAsRead(notificationId);
-
-        // 更新本地状态
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === notificationId ? { ...n, is_read: true } : n))
-        );
-
-        // 更新未读数量（使用已找到的通知对象）
-        setUnreadCount((prev) => {
-          console.log(`标记前未读计数:`, prev);
-          const newCount = { ...prev };
-
-          switch (targetNotification.name) {
-            case 'team_application_store':
-            case 'team_application_accept':
-            case 'team_application_reject':
-              newCount.team_requests = Math.max(0, newCount.team_requests - 1);
-              console.log(`减少团队请求计数，当前: ${newCount.team_requests}`);
-              break;
-            case 'channel_message':
-              newCount.private_messages = Math.max(0, newCount.private_messages - 1);
-              console.log(`减少私聊消息计数，当前: ${newCount.private_messages}`);
-              break;
-          }
-
-          newCount.total =
-            newCount.team_requests + newCount.private_messages + newCount.friend_requests;
-          console.log(`标记后未读计数:`, newCount);
-          return newCount;
-        });
+        applyNotifications((previous) => previous.filter((item) => item.id !== notificationId));
       } catch (error) {
         console.error('标记通知已读失败:', error);
       }
     },
-    [notifications]
+    [applyNotifications]
   );
 
-  // 减少未读数量（当用户查看通知时）
-  const decrementCount = useCallback(
-    (type?: keyof Omit<UnreadCount, 'total'>, amount: number = 1) => {
-      setUnreadCount((prev) => {
-        const newCount = { ...prev };
-
-        if (type && newCount[type] > 0) {
-          newCount[type] = Math.max(0, newCount[type] - amount);
-        }
-
-        // 重新计算总数
-        newCount.total =
-          newCount.team_requests + newCount.private_messages + newCount.friend_requests;
-
-        return newCount;
-      });
+  const removeNotification = useCallback(
+    (notificationId: number) => {
+      applyNotifications((previous) => previous.filter((item) => item.id !== notificationId));
     },
-    []
+    [applyNotifications]
   );
 
-  // 删除通知
-  const removeNotification = useCallback((notificationId: number) => {
-    setNotifications((prev) => {
-      const notification = prev.find((n) => n.id === notificationId);
-      if (notification && !notification.is_read) {
-        // 如果删除的是未读通知，需要更新未读数量
-        setUnreadCount((prevCount) => {
-          const newCount = { ...prevCount };
-
-          switch (notification.name) {
-            case 'team_application_store':
-            case 'team_application_accept':
-            case 'team_application_reject':
-              newCount.team_requests = Math.max(0, newCount.team_requests - 1);
-              break;
-            case 'channel_message':
-              newCount.private_messages = Math.max(0, newCount.private_messages - 1);
-              break;
-          }
-
-          newCount.total =
-            newCount.team_requests + newCount.private_messages + newCount.friend_requests;
-          return newCount;
-        });
-      }
-
-      return prev.filter((n) => n.id !== notificationId);
-    });
-  }, []);
-
-  // 根据 object_id 和 object_type 删除相关通知
+  // 按对象标记已读（例如打开某个私聊），成功后同样从列表移除
   const removeNotificationByObject = useCallback(
     async (objectId: string, objectType: string) => {
-      console.log(`准备删除通知: objectId=${objectId}, objectType=${objectType}`);
+      const targets = notificationsRef.current.filter(
+        (item) => item.object_id === objectId && item.object_type === objectType
+      );
+      if (targets.length === 0) {
+        return;
+      }
 
       try {
-        // 找到匹配的通知
-        const notificationsToRemove = notifications.filter(
-          (n) => n.object_id === objectId && n.object_type === objectType
+        await notificationsAPI.markMultipleAsRead(
+          targets.map((item) => ({
+            object_id: Number(item.object_id),
+            object_type: item.object_type,
+          }))
         );
-
-        console.log(
-          `找到 ${notificationsToRemove.length} 个匹配的通知需要删除:`,
-          notificationsToRemove.map((n) => n.id)
+        applyNotifications((previous) =>
+          previous.filter(
+            (item) => !(item.object_id === objectId && item.object_type === objectType)
+          )
         );
-
-        if (notificationsToRemove.length === 0) {
-          console.log('没有找到匹配的通知，跳过删除');
-          return;
-        }
-
-        // 调用API批量标记为已读 (object_type 后端是字符串)
-        // 仅按 object_id 标记已读，避免传递 object_type (后端期望 int 会解析失败)
-        await notificationsAPI.markMultipleAsRead([
-          {
-            object_id: parseInt(objectId),
-          },
-        ]);
-
-        // 更新本地状态
-        setNotifications((prev) => {
-          const unreadNotificationsToRemove = notificationsToRemove.filter((n) => !n.is_read);
-          console.log(`其中 ${unreadNotificationsToRemove.length} 个是未读通知`);
-
-          if (unreadNotificationsToRemove.length > 0) {
-            setUnreadCount((prevCount) => {
-              const newCount = { ...prevCount };
-              console.log(`删除前未读计数:`, prevCount);
-
-              unreadNotificationsToRemove.forEach((notification) => {
-                switch (notification.name) {
-                  case 'team_application_store':
-                  case 'team_application_accept':
-                  case 'team_application_reject':
-                    newCount.team_requests = Math.max(0, newCount.team_requests - 1);
-                    console.log(`减少团队请求计数，当前: ${newCount.team_requests}`);
-                    break;
-                  case 'channel_message':
-                    newCount.private_messages = Math.max(0, newCount.private_messages - 1);
-                    console.log(`减少私聊消息计数，当前: ${newCount.private_messages}`);
-                    break;
-                }
-              });
-
-              newCount.total =
-                newCount.team_requests + newCount.private_messages + newCount.friend_requests;
-              console.log(`删除后未读计数:`, newCount);
-              return newCount;
-            });
-          }
-
-          // 将匹配的通知标记为已读，而不是删除
-          const updatedNotifications = prev.map((n) =>
-            n.object_id === objectId && n.object_type === objectType ? { ...n, is_read: true } : n
-          );
-
-          console.log(`标记后通知数量: ${updatedNotifications.length}`);
-          return updatedNotifications;
-        });
       } catch (error) {
         console.error('批量标记通知已读失败:', error);
       }
     },
-    [notifications]
+    [applyNotifications]
   );
 
   return {
@@ -406,7 +238,6 @@ export const useNotifications = (isAuthenticated: boolean, currentUser?: User | 
     isConnected,
     connectionError,
     refresh,
-    decrementCount,
     markAsRead,
     removeNotification,
     removeNotificationByObject,

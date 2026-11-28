@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Loader2 } from 'lucide-react';
 import {
   FiMessageCircle,
   FiBell,
   FiChevronLeft,
   FiX,
   FiCheck,
-  FiUserPlus,
   FiPlus,
   FiRefreshCw,
 } from 'react-icons/fi';
@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import MessageBubble from '../components/Chat/MessageBubble';
 import ChannelItem from '../components/Chat/ChannelItem';
 import MessageInput from '../components/Chat/MessageInput';
+import NotificationCard from '../components/Notification/NotificationCard';
 import ChatLoadingOverlay from '../components/Chat/ChatLoadingOverlay';
 import PrivateMessageModal from '../components/Chat/PrivateMessageModal';
 import type { ChatChannel, ChatMessage, APINotification } from '../types';
@@ -87,6 +88,8 @@ const MessagesPage: React.FC = () => {
   const prevChatConnectedRef = useRef<boolean>(false);
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all');
   const [isLoading, setIsLoading] = useState(true);
+  // 手动刷新通知的进行中标记（与首次加载区分，避免按钮一进页面就显示“刷新中”）
+  const [isRefreshingNotifications, setIsRefreshingNotifications] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [showSidebar, setShowSidebar] = useState(true);
   const [showNewPMModal, setShowNewPMModal] = useState(false);
@@ -296,8 +299,15 @@ const MessagesPage: React.FC = () => {
   }, []);
 
   // 使用通知系统
-  const { notifications, unreadCount, markAsRead, refresh, removeNotificationByObject } =
-    useNotificationContext();
+  const {
+    notifications,
+    unreadCount,
+    markAsRead,
+    refresh,
+    removeNotification,
+    removeNotificationByObject,
+    isLoading: isNotificationsLoading,
+  } = useNotificationContext();
 
   // 使用WebSocket处理实时消息
   // chatConnected 当前未在 UI 中使用，改名为 _chatConnected 以消除未使用警告
@@ -1969,7 +1979,7 @@ const MessagesPage: React.FC = () => {
 
     // 刷新通知列表
     setTimeout(() => {
-      refresh();
+      void refresh();
     }, 1000);
   };
 
@@ -2009,199 +2019,6 @@ const MessagesPage: React.FC = () => {
     return uniqueNotifications;
   };
 
-  // 获取通知标题
-  const getNotificationTitle = useCallback(
-    (notification: APINotification): string => {
-      const fallback = (key: string) => t(`messages.notificationsPanel.fallbacks.${key}`);
-      const resolveTitle = (value: unknown, fallbackKey: string) =>
-        typeof value === 'string' && value.trim().length > 0 ? value : fallback(fallbackKey);
-
-      let userName = t('messages.sidebar.unknownUser');
-      if (notification.source_user_id) {
-        const cachedUser = apiCache.getCachedUser(notification.source_user_id);
-        if (cachedUser) {
-          userName = cachedUser.username || t('messages.sidebar.unknownUser');
-        }
-      }
-
-      switch (notification.name) {
-        case 'team_application_store':
-          return t('messages.notificationsPanel.titles.teamApplication');
-        case 'team_application_accept':
-          return t('messages.notificationsPanel.titles.teamApplicationAccept');
-        case 'team_application_reject':
-          return t('messages.notificationsPanel.titles.teamApplicationReject');
-        case 'channel_message':
-          if (notification.details?.type === 'pm') {
-            return t('messages.notificationsPanel.titles.privateMessage', { userName });
-          }
-          if (notification.details?.type === 'team') {
-            return t('messages.notificationsPanel.titles.teamMessage', {
-              title: resolveTitle(notification.details?.title, 'teamChannel'),
-            });
-          }
-          return t('messages.notificationsPanel.titles.privateMessage', { userName });
-        case 'channel_team':
-          return t('messages.notificationsPanel.titles.teamMessage', {
-            title: resolveTitle(notification.details?.title, 'teamChannel'),
-          });
-        case 'channel_public':
-          return t('messages.notificationsPanel.titles.publicMessage', {
-            title: resolveTitle(notification.details?.title, 'publicChannel'),
-          });
-        case 'channel_private':
-          return t('messages.notificationsPanel.titles.privateChannelMessage', {
-            title: resolveTitle(notification.details?.title, 'privateChannel'),
-          });
-        case 'channel_multiplayer':
-          return t('messages.notificationsPanel.titles.multiplayerMessage', {
-            title: resolveTitle(notification.details?.title, 'multiplayer'),
-          });
-        case 'channel_spectator':
-          return t('messages.notificationsPanel.titles.spectatorMessage', {
-            title: resolveTitle(notification.details?.title, 'spectator'),
-          });
-        case 'channel_temporary':
-          return t('messages.notificationsPanel.titles.temporaryChannelMessage', {
-            title: resolveTitle(notification.details?.title, 'temporary'),
-          });
-        case 'channel_group':
-          return t('messages.notificationsPanel.titles.groupMessage', {
-            title: resolveTitle(notification.details?.title, 'group'),
-          });
-        case 'channel_system':
-          return t('messages.notificationsPanel.titles.systemMessage', {
-            title: resolveTitle(notification.details?.title, 'system'),
-          });
-        case 'channel_announce':
-          return t('messages.notificationsPanel.titles.announcementMessage', {
-            title: resolveTitle(notification.details?.title, 'announcement'),
-          });
-        default:
-          return notification.name;
-      }
-    },
-    [t]
-  );
-
-  // 获取通知内容
-  const getNotificationContent = useCallback(
-    (notification: APINotification): string => {
-      const fallback = (key: string) => t(`messages.notificationsPanel.fallbacks.${key}`);
-      const resolveTitle = (value: unknown, fallbackKey: string) =>
-        typeof value === 'string' && value.trim().length > 0 ? value : fallback(fallbackKey);
-
-      let userName = t('messages.sidebar.unknownUser');
-      if (notification.source_user_id) {
-        const cachedUser = apiCache.getCachedUser(notification.source_user_id);
-        if (cachedUser) {
-          userName = cachedUser.username || t('messages.sidebar.unknownUser');
-        }
-      }
-
-      switch (notification.name) {
-        case 'team_application_store':
-          return t('messages.notificationsPanel.contents.teamApplication', { userName });
-        case 'team_application_accept':
-          return t('messages.notificationsPanel.contents.teamApplicationAccept', {
-            teamName: resolveTitle(notification.details?.title, 'teamChannel'),
-          });
-        case 'team_application_reject':
-          return t('messages.notificationsPanel.contents.teamApplicationReject');
-        case 'channel_message':
-          if (notification.details?.type === 'pm') {
-            const messageContent = notification.details.title as string;
-            const messageUrl = notification.details.url as string;
-            const placeholders = [
-              t('messages.notificationsPanel.contents.privateMessageSourceRaw'),
-              userName,
-              t('messages.notificationsPanel.contents.privateMessageSourceLabel'),
-            ];
-
-            if (
-              typeof messageContent === 'string' &&
-              messageContent.trim() &&
-              !placeholders.includes(messageContent)
-            ) {
-              if (messageContent.length >= 36) {
-                return t('messages.notificationsPanel.contents.privateMessageTruncated', {
-                  userName,
-                  message: messageContent,
-                });
-              }
-              return t('messages.notificationsPanel.contents.privateMessage', {
-                userName,
-                message: messageContent,
-              });
-            }
-
-            if (typeof messageUrl === 'string' && messageUrl.trim().length > 0) {
-              return t('messages.notificationsPanel.contents.privateMessageWithId', {
-                userName,
-                id: notification.object_id,
-              });
-            }
-
-            return t('messages.notificationsPanel.contents.privateMessageFallback', { userName });
-          }
-
-          if (notification.details?.type === 'team') {
-            return t('messages.notificationsPanel.contents.teamChannel', {
-              title: resolveTitle(notification.details?.title, 'teamMessage'),
-            });
-          }
-
-          return t('messages.notificationsPanel.contents.genericFrom', {
-            source: resolveTitle(notification.details?.title, 'unknownSource'),
-          });
-        case 'channel_team':
-          return t('messages.notificationsPanel.contents.teamChannel', {
-            title: resolveTitle(notification.details?.title, 'teamMessage'),
-          });
-        case 'channel_public':
-          return t('messages.notificationsPanel.contents.publicChannel', {
-            title: resolveTitle(notification.details?.title, 'publicMessage'),
-          });
-        case 'channel_private':
-          return t('messages.notificationsPanel.contents.privateChannel', {
-            title: resolveTitle(notification.details?.title, 'privateMessage'),
-          });
-        case 'channel_multiplayer':
-          return t('messages.notificationsPanel.contents.multiplayerChannel', {
-            title: resolveTitle(notification.details?.title, 'multiplayerMessage'),
-          });
-        case 'channel_spectator':
-          return t('messages.notificationsPanel.contents.spectatorChannel', {
-            title: resolveTitle(notification.details?.title, 'spectatorMessage'),
-          });
-        case 'channel_temporary':
-          return t('messages.notificationsPanel.contents.temporaryChannel', {
-            title: resolveTitle(notification.details?.title, 'temporaryMessage'),
-          });
-        case 'channel_group':
-          return t('messages.notificationsPanel.contents.groupChannel', {
-            title: resolveTitle(notification.details?.title, 'groupMessage'),
-          });
-        case 'channel_system':
-          return t('messages.notificationsPanel.contents.systemChannel', {
-            title: resolveTitle(notification.details?.title, 'systemMessage'),
-          });
-        case 'channel_announce':
-          return t('messages.notificationsPanel.contents.announcementChannel', {
-            title: resolveTitle(notification.details?.title, 'announcementMessage'),
-          });
-        default:
-          return JSON.stringify(notification.details);
-      }
-    },
-    [t]
-  );
-
-  // 辅助函数：检查用户信息是否在apiCache中
-  const hasUserInfoInCache = useCallback((userId: number): boolean => {
-    return apiCache.hasCachedUser(userId);
-  }, []);
-
   // 辅助函数：从apiCache获取用户信息
   const getUserInfoFromCache = useCallback((userId: number): { username: string } | null => {
     return apiCache.getCachedUser(userId);
@@ -2226,8 +2043,9 @@ const MessagesPage: React.FC = () => {
         toast.success(t('messages.toasts.teamRequestRejectSuccess'));
       }
 
-      // 标记通知为已读
+      // 申请已处理：标记已读并从列表移除，卡片由 AnimatePresence 渐隐
       await markAsRead(notification.id);
+      removeNotification(notification.id);
     } catch (error) {
       console.error('处理团队请求失败:', error);
       toast.error(
@@ -2465,16 +2283,29 @@ const MessagesPage: React.FC = () => {
                   {/* 通知操作按钮 */}
                   <div className="p-2 border-b border-card space-y-2">
                     <button
-                      onClick={() => {
-                        console.log('手动刷新通知列表');
-                        refresh(); // 调用通知刷新函数
+                      onClick={async () => {
+                        setIsRefreshingNotifications(true);
+                        try {
+                          await refresh();
+                        } finally {
+                          setIsRefreshingNotifications(false);
+                        }
                       }}
-                      className="w-full flex items-center justify-center space-x-2 py-2 px-3 bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 rounded-lg transition-colors text-sm font-medium"
+                      disabled={isRefreshingNotifications}
+                      className="w-full flex items-center justify-center space-x-2 py-2 px-3 bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 rounded-lg transition-colors text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
                       title={t('messages.sidebar.tooltips.refreshNotifications')}
                       aria-label={t('messages.sidebar.tooltips.refreshNotifications')}
                     >
-                      <FiRefreshCw size={16} />
-                      <span>{t('messages.sidebar.actions.refreshNotifications')}</span>
+                      {isRefreshingNotifications ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <FiRefreshCw size={16} />
+                      )}
+                      <span>
+                        {isRefreshingNotifications
+                          ? t('messages.sidebar.actions.refreshingNotifications')
+                          : t('messages.sidebar.actions.refreshNotifications')}
+                      </span>
                     </button>
 
                     {/* 批量标记私聊已读按钮 */}
@@ -2490,129 +2321,45 @@ const MessagesPage: React.FC = () => {
                   </div>
 
                   <div className="flex-1 overflow-y-auto min-h-0">
-                    {notifications.length === 0 ? (
-                      <div className="p-4 text-center text-gray-500 dark:text-gray-400">
-                        {t('messages.sidebar.states.noNotifications')}
+                    {isNotificationsLoading && (
+                      <div className="flex items-center justify-center gap-2 px-4 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                        <Loader2 size={14} className="animate-spin text-osu-pink" />
+                        <span>{t('messages.sidebar.states.loadingNotifications')}</span>
                       </div>
+                    )}
+
+                    {notifications.length === 0 ? (
+                      !isNotificationsLoading && (
+                        <div className="p-4 text-center text-gray-500 dark:text-gray-400">
+                          {t('messages.sidebar.states.noNotifications')}
+                        </div>
+                      )
                     ) : (
                       <div className="space-y-1 p-2">
-                        {notifications.map((notification, index) => (
-                          <div
-                            key={`notification-${notification.object_type}-${notification.object_id}-${notification.source_user_id || 'no-user'}-${index}`}
-                            className="p-3 rounded-lg border border-card bg-card"
-                          >
-                            <div className="flex items-start space-x-3">
-                              <div className="flex-shrink-0">
-                                {/* 显示用户头像或默认图标 */}
-                                {notification.source_user_id &&
-                                hasUserInfoInCache(notification.source_user_id) ? (
-                                  <img
-                                    src={userAPI.getAvatarUrl(notification.source_user_id)}
-                                    alt={t('messages.sidebar.avatarAlt')}
-                                    className="w-10 h-10 rounded-lg object-cover"
-                                    onError={(e) => {
-                                      // 如果头像加载失败，显示默认图标
-                                      e.currentTarget.style.display = 'none';
-                                      e.currentTarget.nextElementSibling?.classList.remove(
-                                        'hidden'
-                                      );
-                                    }}
-                                  />
-                                ) : null}
+                        <AnimatePresence initial={false}>
+                          {notifications.map((notification) => {
+                            const senderName =
+                              notification.source_user_id !== undefined
+                                ? getUserInfoFromCache(notification.source_user_id)?.username
+                                : undefined;
 
-                                {/* 默认图标 - 在没有用户信息或头像加载失败时显示 */}
-                                <div
-                                  className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                                    notification.source_user_id &&
-                                    hasUserInfoInCache(notification.source_user_id)
-                                      ? 'hidden'
-                                      : ''
-                                  } ${
-                                    notification.name.includes('team_application')
-                                      ? 'bg-orange-500/20'
-                                      : notification.name.includes('channel')
-                                        ? 'bg-blue-500/20'
-                                        : 'bg-gray-500/20'
-                                  }`}
-                                >
-                                  {notification.name.includes('team_application') && (
-                                    <FiUserPlus className="text-orange-500" size={20} />
-                                  )}
-                                  {notification.name.includes('channel') && (
-                                    <FiMessageCircle className="text-blue-500" size={20} />
-                                  )}
-                                  {!notification.name.includes('team_application') &&
-                                    !notification.name.includes('channel') && (
-                                      <FiBell className="text-gray-500" size={20} />
-                                    )}
-                                </div>
-                              </div>
-
-                              <div className="flex-1 min-w-0">
-                                <h3 className="font-medium text-gray-900 dark:text-white">
-                                  {getNotificationTitle(notification)}
-                                </h3>
-                                <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                                  {getNotificationContent(notification)}
-                                </p>
-
-                                {/* 显示发送者信息 */}
-                                {notification.source_user_id &&
-                                  hasUserInfoInCache(notification.source_user_id) && (
-                                    <div className="flex items-center space-x-2 mt-2">
-                                      <span className="text-xs text-gray-500 dark:text-gray-400">
-                                        {t('messages.sidebar.from')}
-                                      </span>
-                                      <span className="text-xs font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 px-2 py-0.5 rounded">
-                                        {(() => {
-                                          // 从缓存获取用户名
-                                          const cachedUser = getUserInfoFromCache(
-                                            notification.source_user_id!
-                                          );
-                                          return (
-                                            cachedUser?.username ||
-                                            t('messages.sidebar.unknownUser')
-                                          );
-                                        })()}
-                                      </span>
-                                    </div>
-                                  )}
-
-                                <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
-                                  {new Date(notification.created_at).toLocaleString()}
-                                </p>
-
-                                {notification.name === 'team_application_store' && (
-                                  <div className="flex space-x-2 mt-3">
-                                    <button
-                                      onClick={() => handleTeamRequest(notification, 'accept')}
-                                      className="flex items-center space-x-1 px-3 py-1.5 bg-green-500 text-white text-sm rounded-md hover:bg-green-600 transition-colors"
-                                    >
-                                      <FiCheck size={14} />
-                                      <span>{t('messages.actions.accept')}</span>
-                                    </button>
-                                    <button
-                                      onClick={() => handleTeamRequest(notification, 'reject')}
-                                      className="flex items-center space-x-1 px-3 py-1.5 bg-red-500 text-white text-sm rounded-md hover:bg-red-600 transition-colors"
-                                    >
-                                      <FiX size={14} />
-                                      <span>{t('messages.actions.reject')}</span>
-                                    </button>
-                                  </div>
-                                )}
-
-                                {!notification.is_read && (
-                                  <button
-                                    onClick={() => handleNotificationMarkAsRead(notification)}
-                                    className="text-xs text-osu-pink hover:text-osu-pink/80 mt-2"
-                                  >
-                                    {t('messages.sidebar.markAsRead')}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
+                            return (
+                              <NotificationCard
+                                key={`notification-${notification.id}`}
+                                notification={notification}
+                                sender={{
+                                  name: senderName,
+                                  avatarUrl:
+                                    notification.source_user_id !== undefined
+                                      ? userAPI.getAvatarUrl(notification.source_user_id)
+                                      : undefined,
+                                }}
+                                onMarkAsRead={handleNotificationMarkAsRead}
+                                onTeamRequest={handleTeamRequest}
+                              />
+                            );
+                          })}
+                        </AnimatePresence>
                       </div>
                     )}
                   </div>
