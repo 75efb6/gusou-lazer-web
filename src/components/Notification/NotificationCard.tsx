@@ -1,0 +1,158 @@
+'use client';
+
+import { useState } from 'react';
+import { motion } from 'framer-motion';
+import { Bell, Check, Megaphone, MessageCircle, Trophy, UserPlus, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type { APINotification } from '../../types';
+import { getNotificationDisplay, getNotificationSourceKind } from '../../utils/notificationText';
+
+export interface NotificationSender {
+  name?: string;
+  avatarUrl?: string;
+}
+
+export interface NotificationCardProps {
+  notification: APINotification;
+  /** 发送者信息；类型语义上不需要来源时会被忽略 */
+  sender?: NotificationSender;
+  onMarkAsRead?: (notification: APINotification) => void;
+  onTeamRequest?: (notification: APINotification, action: 'accept' | 'reject') => void;
+}
+
+type IconTone = 'orange' | 'yellow' | 'green' | 'red' | 'purple' | 'blue' | 'gray';
+
+const ICON_TONE_CLASS: Record<IconTone, string> = {
+  orange: 'bg-orange-500/20 text-orange-500',
+  yellow: 'bg-yellow-500/20 text-yellow-500',
+  green: 'bg-green-500/20 text-green-500',
+  red: 'bg-red-500/20 text-red-500',
+  purple: 'bg-purple-500/20 text-purple-500',
+  blue: 'bg-blue-500/20 text-blue-500',
+  gray: 'bg-gray-500/20 text-gray-500',
+};
+
+/** 类型图标：来源不可用或没有意义时用它兜底 */
+const getTypeIcon = (name: string): { icon: typeof Bell; tone: IconTone } => {
+  if (name === 'user_achievement_unlock') return { icon: Trophy, tone: 'yellow' };
+  if (name === 'team_application_store') return { icon: UserPlus, tone: 'orange' };
+  if (name === 'team_application_accept') return { icon: Check, tone: 'green' };
+  if (name === 'team_application_reject') return { icon: X, tone: 'red' };
+  if (name === 'channel_announce' || name === 'channel_announcement') {
+    return { icon: Megaphone, tone: 'purple' };
+  }
+  if (name.includes('channel')) return { icon: MessageCircle, tone: 'blue' };
+  return { icon: Bell, tone: 'gray' };
+};
+
+/**
+ * 通知中心里单条通知的卡片，文案结构对齐 lazer：
+ * 第一行是小字类型，第二行是主标题，第三行是内容。
+ */
+const NotificationCard = ({
+  notification,
+  sender,
+  onMarkAsRead,
+  onTeamRequest,
+}: NotificationCardProps) => {
+  const { t } = useTranslation();
+
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const display = getNotificationDisplay(t, notification, sender?.name);
+  const needsAvatar =
+    getNotificationSourceKind(notification.name) !== 'none' && !!sender?.avatarUrl;
+  const showAvatar = needsAvatar && !avatarFailed;
+  const { icon: TypeIcon, tone } = getTypeIcon(notification.name);
+
+  // 图片可能在 hydration 之前就 404 了，那时 onError 已经错过，只能挂载时补一次
+  const handleAvatarRef = (image: HTMLImageElement | null) => {
+    if (image?.complete && image.naturalWidth === 0) setAvatarFailed(true);
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.97 }}
+      transition={{ duration: 0.18, ease: 'easeOut' }}
+      data-notification-id={notification.id}
+      data-notification-name={notification.name}
+      className="p-3 rounded-lg border border-card bg-card"
+    >
+      <div className="flex items-start space-x-3">
+        <div className="flex-shrink-0">
+          {showAvatar && (
+            <img
+              ref={handleAvatarRef}
+              src={sender.avatarUrl}
+              alt={t('messages.sidebar.avatarAlt')}
+              className="w-10 h-10 rounded-lg object-cover"
+              onError={() => setAvatarFailed(true)}
+            />
+          )}
+
+          <div
+            className={`w-10 h-10 rounded-lg flex items-center justify-center ${ICON_TONE_CLASS[tone]} ${
+              showAvatar ? 'hidden' : ''
+            }`}
+          >
+            <TypeIcon size={20} />
+          </div>
+        </div>
+
+        <div className="flex-1 min-w-0">
+          {display.label && (
+            <p className="text-[11px] font-semibold tracking-wide text-osu-pink truncate">
+              <span className="uppercase">{display.label.type}</span>
+              {display.label.channel && (
+                <span className="font-normal"> · {display.label.channel}</span>
+              )}
+            </p>
+          )}
+
+          <h3 className="font-medium text-gray-900 dark:text-white break-words">{display.title}</h3>
+
+          {display.body !== '' && (
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 break-words">
+              {display.body}
+            </p>
+          )}
+
+          <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
+            {new Date(notification.created_at).toLocaleString()}
+          </p>
+
+          {notification.name === 'team_application_store' && onTeamRequest && (
+            <div className="flex space-x-2 mt-3">
+              <button
+                onClick={() => onTeamRequest(notification, 'accept')}
+                className="flex items-center space-x-1 px-3 py-1.5 bg-green-500 text-white text-sm rounded-md hover:bg-green-600 transition-colors"
+              >
+                <Check size={14} />
+                <span>{t('messages.actions.accept')}</span>
+              </button>
+              <button
+                onClick={() => onTeamRequest(notification, 'reject')}
+                className="flex items-center space-x-1 px-3 py-1.5 bg-red-500 text-white text-sm rounded-md hover:bg-red-600 transition-colors"
+              >
+                <X size={14} />
+                <span>{t('messages.actions.reject')}</span>
+              </button>
+            </div>
+          )}
+
+          {!notification.is_read && onMarkAsRead && (
+            <button
+              onClick={() => onMarkAsRead(notification)}
+              className="text-xs text-osu-pink hover:text-osu-pink/80 mt-2"
+            >
+              {t('messages.sidebar.markAsRead')}
+            </button>
+          )}
+        </div>
+      </div>
+    </motion.div>
+  );
+};
+
+export default NotificationCard;
