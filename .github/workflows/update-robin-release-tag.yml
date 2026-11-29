@@ -22,7 +22,7 @@ jobs:
           github-token: ${{ github.token }}
           script: |
             const releases = await github.paginate(github.rest.repos.listReleases, {
-              owner: 'GooGuTeam',
+              owner: 'g0v0-team',
               repo: 'g0v0',
               per_page: 100,
             });

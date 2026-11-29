@@ -169,7 +169,7 @@ const HeroSection: React.FC = () => {
                   </a>
 
                   <a
-                    href="https://github.com/GooGuTeam"
+                    href="https://github.com/g0v0-team"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="group w-full flex flex-col sm:flex-row items-center justify-center bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg text-xs transition-all duration-200 hover:scale-105 hover:shadow-lg"
@@ -273,7 +273,7 @@ const HeroSection: React.FC = () => {
                           components={{
                             customRulesetLink: (
                               <a
-                                href="https://github.com/GooGuTeam/custom-rulesets"
+                                href="https://github.com/g0v0-team/custom-rulesets"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-profile-color underline hover:opacity-80"

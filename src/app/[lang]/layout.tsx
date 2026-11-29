@@ -30,7 +30,7 @@ export const generateMetadata = async ({ params }: LanguageLayoutProps): Promise
   return {
     metadataBase: SITE_URL,
     applicationName: 'g0v0!',
-    authors: [{ name: 'GooGuTeam', url: 'https://github.com/GooGuTeam/g0v0-server' }],
+    authors: [{ name: 'GooGuTeam', url: 'https://github.com/g0v0-team/g0v0-server' }],
     creator: 'GooGuTeam',
     publisher: 'GooGuTeam',
     category: 'gaming',

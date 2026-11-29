@@ -7,7 +7,7 @@
 - 仓库：<https://github.com/GooGuJiang/gusou-lazer-web>
 - API 服务默认地址：`https://lazer-api.g0v0.top`
 - OpenAPI 参考：<https://lazer-api.g0v0.top/openapi.json>
-- 许可证：AGPL-3.0-only。任何修改、衍生或部署都必须显著署名 `GooGuTeam - https://github.com/GooGuTeam/g0v0-server`。
+- 许可证：AGPL-3.0-only。任何修改、衍生或部署都必须显著署名 `GooGuTeam - https://github.com/g0v0-team/g0v0-server`。
 
 本文件汇总当前仓库的开发约束。实现细节以现有代码以及 `package.json`、TypeScript、ESLint、Prettier 和 Next.js 配置为准。
 

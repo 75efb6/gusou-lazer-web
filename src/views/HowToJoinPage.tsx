@@ -51,7 +51,7 @@ const clientAssetNames: ClientAssetNames = {
   ios: 'g0v0-ios.ipa',
 };
 
-const githubReleasesUrl = 'https://github.com/GooGuTeam/g0v0/releases';
+const githubReleasesUrl = 'https://github.com/g0v0-team/g0v0/releases';
 const robinReleaseTag = 'v2026.1012.1-robin';
 
 const getClientAssetName = (platform: ClientPlatform, architecture: ClientArchitecture): string => {
