@@ -90,13 +90,13 @@ const BBCodeHelpPanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <p className="text-[11.5px] leading-relaxed text-text-secondary">
+      <p className="text-sm leading-relaxed text-text-secondary">
         {t('profile.bbcodeEditor.helpPanel.intro')}
       </p>
 
       {HELP_GROUPS.map((group) => (
         <section key={group.key} className="space-y-0.5">
-          <h3 className="px-1.5 pb-1 text-[11px] font-semibold tracking-[0.06em] text-text-secondary">
+          <h3 className="px-1.5 pb-1 text-sm font-semibold tracking-[0.06em] text-text-secondary">
             {t(`profile.bbcodeEditor.helpPanel.groups.${group.key}`)}
           </h3>
           {group.items.map((item) => (
@@ -105,7 +105,7 @@ const BBCodeHelpPanel: React.FC = () => {
               className="rounded-lg px-2.5 py-2 transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
             >
               <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[12.5px] font-medium text-text-primary">
+                <span className="text-md font-medium text-text-primary">
                   {t(`profile.bbcodeEditor.helpPanel.items.${item.id}.name`)}
                 </span>
                 <code className="max-w-[58%] flex-shrink-0 truncate rounded-md bg-black/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] leading-normal text-text-secondary dark:bg-white/[0.07]">
@@ -113,7 +113,7 @@ const BBCodeHelpPanel: React.FC = () => {
                 </code>
               </div>
               <p
-                className={`mt-1 text-[11.5px] leading-[1.6] text-text-muted ${item.demoClass ?? ''}`}
+                className={`mt-1 text-sm leading-[1.6] text-text-muted ${item.demoClass ?? ''}`}
               >
                 {t(`profile.bbcodeEditor.helpPanel.items.${item.id}.desc`)}
               </p>
@@ -123,13 +123,13 @@ const BBCodeHelpPanel: React.FC = () => {
       ))}
 
       <div className="rounded-xl bg-osu-pink/[0.07] p-3">
-        <h3 className="text-[11px] font-semibold text-text-primary">
+        <h3 className="text-sm font-semibold text-text-primary">
           {t('profile.bbcodeEditor.helpPanel.tips.title')}
         </h3>
         <ul className="mt-1.5 space-y-1">
           {TIP_KEYS.map((key) => (
-            <li key={key} className="flex gap-1.5 text-[11px] leading-relaxed text-text-secondary">
-              <span className="mt-[3px] h-1 w-1 flex-shrink-0 rounded-full bg-osu-pink/60" />
+            <li key={key} className="flex gap-1.5 text-sm leading-relaxed text-text-secondary">
+              <span className="mt-2 h-2 w-2 flex-shrink-0 rounded-full bg-osu-pink/60" />
               <span>{t(`profile.bbcodeEditor.helpPanel.tips.${key}`)}</span>
             </li>
           ))}

@@ -1,31 +1,35 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  FaBold,
-  FaItalic,
-  FaUnderline,
-  FaStrikethrough,
-  FaImage,
-  FaLink,
-  FaQuoteLeft,
-  FaCode,
-  FaList,
-  FaYoutube,
-  FaEnvelope,
-  FaUser,
-  FaMusic,
-  FaExclamationTriangle,
-  FaMapMarked,
-  FaPalette,
-  FaFont,
-  FaHeading,
-  FaAlignCenter,
-  FaMask,
-  FaBox,
-  FaChevronDown,
-  FaChevronRight,
-} from 'react-icons/fa';
-import { AlertCircle, CheckCircle2, Eye, HelpCircle, Info, Pencil } from 'lucide-react';
+  AlertCircle,
+  AlignCenter,
+  AudioLines,
+  Bold,
+  Check,
+  ChevronRight,
+  ChevronUp,
+  Code,
+  Eye,
+  EyeClosed,
+  Heading,
+  HelpCircle,
+  Image,
+  Info,
+  Italic,
+  Link,
+  List,
+  ListCollapse,
+  Mail,
+  Map,
+  Palette,
+  Pencil,
+  Quote,
+  Strikethrough,
+  Type,
+  Underline,
+  User,
+  Video,
+} from 'lucide-react';
 import type { BBCodeValidationResponse } from '../../types';
 import LoadingSpinner from '../UI/LoadingSpinner';
 import AnchoredPopover from '../UI/AnchoredPopover';
@@ -246,7 +250,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
     () => [
       {
         id: 'bold',
-        icon: FaBold,
+        icon: Bold,
         label: t('profile.bbcodeEditor.toolbar.bold'),
         shortcut: 'ctrl+b',
         group: 'format',
@@ -254,7 +258,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'italic',
-        icon: FaItalic,
+        icon: Italic,
         label: t('profile.bbcodeEditor.toolbar.italic'),
         shortcut: 'ctrl+i',
         group: 'format',
@@ -262,7 +266,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'underline',
-        icon: FaUnderline,
+        icon: Underline,
         label: t('profile.bbcodeEditor.toolbar.underline'),
         shortcut: 'ctrl+u',
         group: 'format',
@@ -270,7 +274,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'strikethrough',
-        icon: FaStrikethrough,
+        icon: Strikethrough,
         label: t('profile.bbcodeEditor.toolbar.strikethrough'),
         group: 'format',
         action: () =>
@@ -278,28 +282,28 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'color',
-        icon: FaPalette,
+        icon: Palette,
         label: t('profile.bbcodeEditor.toolbar.color'),
         group: 'format',
         popover: 'color',
       },
       {
         id: 'size',
-        icon: FaFont,
+        icon: Type,
         label: t('profile.bbcodeEditor.toolbar.fontSize'),
         group: 'format',
         popover: 'size',
       },
       {
         id: 'image',
-        icon: FaImage,
+        icon: Image,
         label: t('profile.bbcodeEditor.toolbar.image'),
         group: 'insert',
         action: () => insertBBCode('[img]', '[/img]', 'https://example.com/image.jpg'),
       },
       {
         id: 'link',
-        icon: FaLink,
+        icon: Link,
         label: t('profile.bbcodeEditor.toolbar.link'),
         group: 'insert',
         action: () =>
@@ -311,7 +315,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'profile',
-        icon: FaUser,
+        icon: User,
         label: t('profile.bbcodeEditor.toolbar.userProfile'),
         group: 'insert',
         action: () =>
@@ -323,7 +327,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'email',
-        icon: FaEnvelope,
+        icon: Mail,
         label: t('profile.bbcodeEditor.toolbar.email'),
         group: 'insert',
         action: () =>
@@ -335,21 +339,21 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'youtube',
-        icon: FaYoutube,
+        icon: Video,
         label: t('profile.bbcodeEditor.toolbar.youtube'),
         group: 'insert',
         action: () => insertBBCode('[youtube]', '[/youtube]', 'dQw4w9WgXcQ'),
       },
       {
         id: 'audio',
-        icon: FaMusic,
+        icon: AudioLines,
         label: t('profile.bbcodeEditor.toolbar.audio'),
         group: 'insert',
         action: () => insertBBCode('[audio]', '[/audio]', 'https://example.com/audio.mp3'),
       },
       {
         id: 'imagemap',
-        icon: FaMapMarked,
+        icon: Map,
         label: t('profile.bbcodeEditor.toolbar.imagemap'),
         group: 'insert',
         action: () =>
@@ -361,7 +365,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'quote',
-        icon: FaQuoteLeft,
+        icon: Quote,
         label: t('profile.bbcodeEditor.toolbar.quote'),
         group: 'structure',
         action: () =>
@@ -369,7 +373,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'code',
-        icon: FaCode,
+        icon: Code,
         label: t('profile.bbcodeEditor.toolbar.code'),
         group: 'structure',
         action: () =>
@@ -377,7 +381,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'list',
-        icon: FaList,
+        icon: List,
         label: t('profile.bbcodeEditor.toolbar.list'),
         group: 'structure',
         action: () =>
@@ -389,7 +393,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'box',
-        icon: FaBox,
+        icon: ListCollapse,
         label: t('profile.bbcodeEditor.toolbar.box'),
         group: 'structure',
         action: () =>
@@ -401,7 +405,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'spoiler',
-        icon: FaMask,
+        icon: EyeClosed,
         label: t('profile.bbcodeEditor.toolbar.spoiler'),
         group: 'structure',
         action: () =>
@@ -413,7 +417,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'center',
-        icon: FaAlignCenter,
+        icon: AlignCenter,
         label: t('profile.bbcodeEditor.toolbar.center'),
         group: 'structure',
         action: () =>
@@ -421,7 +425,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'heading',
-        icon: FaHeading,
+        icon: Heading,
         label: t('profile.bbcodeEditor.toolbar.heading'),
         group: 'structure',
         action: () =>
@@ -429,7 +433,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
       },
       {
         id: 'notice',
-        icon: FaExclamationTriangle,
+        icon: Info,
         label: t('profile.bbcodeEditor.toolbar.notice'),
         group: 'structure',
         action: () =>
@@ -506,7 +510,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
             : 'text-text-secondary hover:bg-black/[0.05] hover:text-text-primary dark:hover:bg-white/[0.07]'
         }`}
       >
-        <tool.icon className="h-3.5 w-3.5" />
+        <tool.icon className="h-5 w-5" />
         {/* 颜色按钮底部带一条当前色，省掉一排常驻色块 */}
         {tool.id === 'color' && (
           <span
@@ -531,13 +535,13 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
               onClick={() => view.onChange(key)}
               aria-pressed={active}
               title={t(`profile.bbcodeEditor.views.${key}`)}
-              className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors ${
+              className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors ${
                 active
                   ? 'bg-card text-text-primary shadow-sm dark:bg-white/[0.1] dark:shadow-none'
                   : 'text-text-secondary hover:text-text-primary'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="h-5 w-5" />
               <span className="hidden sm:inline">{t(`profile.bbcodeEditor.views.${key}`)}</span>
             </button>
           );
@@ -566,7 +570,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
     <div className="max-h-28 flex-shrink-0 overflow-y-auto bg-red-500/[0.07] px-3.5 py-2">
       <ul className="list-disc space-y-0.5 pl-4">
         {validationResult?.errors.map((error, index) => (
-          <li key={`${error}-${index}`} className="text-[11px] text-red-600 dark:text-red-400">
+          <li key={`${error}-${index}`} className="text-sm text-red-600 dark:text-red-400">
             {error}
           </li>
         ))}
@@ -580,7 +584,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
         type="button"
         onClick={() => setErrorsExpanded((expanded) => !expanded)}
         disabled={!hasErrors}
-        className={`flex min-w-0 items-center gap-1.5 text-[11px] ${
+        className={`flex min-w-0 items-center gap-1.5 text-sm ${
           hasErrors
             ? 'text-red-600 hover:text-red-700 dark:text-red-400'
             : 'cursor-default text-text-muted'
@@ -594,27 +598,27 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
           </>
         ) : validationError ? (
           <>
-            <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
+            <AlertCircle className="h-5 w-5 flex-shrink-0" />
             <span className="truncate">{validationError}</span>
           </>
         ) : hasErrors ? (
           <>
             {errorsExpanded ? (
-              <FaChevronDown className="h-2 w-2 flex-shrink-0" />
+              <ChevronUp className="h-4 w-4 flex-shrink-0" />
             ) : (
-              <FaChevronRight className="h-2 w-2 flex-shrink-0" />
+              <ChevronRight className="h-4 w-4 flex-shrink-0" />
             )}
-            <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
+            <AlertCircle className="h-5 w-5 flex-shrink-0" />
             <span>{t('profile.bbcodeEditor.validation.errorCount', { count: errorCount })}</span>
           </>
         ) : validationResult ? (
           <>
-            <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0 text-emerald-500" />
+            <Check className="h-5 w-5 flex-shrink-0 text-emerald-500" />
             <span>{t('profile.bbcodeEditor.validation.syntaxCorrect')}</span>
           </>
         ) : (
           <>
-            <Info className="h-3.5 w-3.5 flex-shrink-0" />
+            <Info className="h-5 w-5 flex-shrink-0" />
             <span>{t('profile.bbcodeEditor.validation.idle')}</span>
           </>
         )}
@@ -734,7 +738,7 @@ const BBCodeEditor: React.FC<BBCodeEditorProps> = ({
               >
                 Aa
               </span>
-              <span className="text-[11px] text-text-primary">
+              <span className="text-sm text-text-primary">
                 {t(`profile.bbcodeEditor.fontSize.${size.labelKey}`)}
               </span>
               <span className="ml-auto font-mono text-[10px] text-text-muted">{size.value}</span>
