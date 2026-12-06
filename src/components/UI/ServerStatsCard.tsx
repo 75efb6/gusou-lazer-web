@@ -115,7 +115,7 @@ const SimpleLineChart: React.FC<{
 };
 
 const ServerStatsCard: React.FC = () => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [stats, setStats] = useState<ServerStats | null>(null);
   const [history, setHistory] = useState<OnlineHistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -125,7 +125,7 @@ const ServerStatsCard: React.FC = () => {
   const formatLocalTime = (utcTimeString: string): string => {
     // 确保时间字符串被正确解析为UTC时间
     const utcDate = new Date(utcTimeString.endsWith('Z') ? utcTimeString : utcTimeString + 'Z');
-    return utcDate.toLocaleTimeString(i18n.language === 'zh' ? 'zh-CN' : 'en-US', {
+    return utcDate.toLocaleTimeString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, // 使用系统时区
@@ -135,7 +135,7 @@ const ServerStatsCard: React.FC = () => {
   // 格式化完整的本地日期时间（用于调试）
   const formatLocalDateTime = (utcTimeString: string): string => {
     const utcDate = new Date(utcTimeString.endsWith('Z') ? utcTimeString : utcTimeString + 'Z');
-    return utcDate.toLocaleString(i18n.language === 'zh' ? 'zh-CN' : 'en-US', {
+    return utcDate.toLocaleString('en-US', {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',

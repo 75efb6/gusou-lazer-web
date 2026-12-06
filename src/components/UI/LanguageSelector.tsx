@@ -21,12 +21,6 @@ const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: 'English',
     flag: 'us',
   },
-  {
-    code: 'zh',
-    name: 'Chinese',
-    nativeName: '中文',
-    flag: 'cn',
-  },
   // // 其他支持的语言
   // {
   //   code: 'ja',

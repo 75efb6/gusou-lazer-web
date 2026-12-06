@@ -29,7 +29,7 @@ import UserPreferencesSection from '../components/Settings/UserPreferencesSectio
 import OAuthAppsSection from '../components/Settings/OAuthAppsSection';
 
 const SettingsPage: React.FC = () => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { user, isAuthenticated, isLoading, refreshUser } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
   const [newUsername, setNewUsername] = useState('');
@@ -385,14 +385,11 @@ const SettingsPage: React.FC = () => {
                     {totpStatus.enabled && totpStatus.created_at && (
                       <p className="text-xs text-gray-500 dark:text-gray-400">
                         {t('settings.totp.enabledSince', {
-                          date: new Date(totpStatus.created_at).toLocaleDateString(
-                            i18n.language === 'zh' ? 'zh-CN' : 'en-US',
-                            {
-                              year: 'numeric',
-                              month: 'long',
-                              day: 'numeric',
-                            }
-                          ),
+                          date: new Date(totpStatus.created_at).toLocaleDateString('en-US', {
+                            year: 'numeric',
+                            month: 'long',
+                            day: 'numeric',
+                          }),
                         })}
                       </p>
                     )}
@@ -531,14 +528,11 @@ const SettingsPage: React.FC = () => {
               </label>
               <div className="px-4 py-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                 <span className="text-gray-900 dark:text-white">
-                  {new Date(user.join_date).toLocaleDateString(
-                    i18n.language === 'zh' ? 'zh-CN' : 'en-US',
-                    {
-                      year: 'numeric',
-                      month: 'long',
-                      day: 'numeric',
-                    }
-                  )}
+                  {new Date(user.join_date).toLocaleDateString('en-US', {
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric',
+                  })}
                 </span>
               </div>
             </div>
@@ -569,14 +563,11 @@ const SettingsPage: React.FC = () => {
               </label>
               <div className="px-4 py-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                 <span className="text-gray-900 dark:text-white">
-                  {new Date(user.last_visit).toLocaleDateString(
-                    i18n.language === 'zh' ? 'zh-CN' : 'en-US',
-                    {
-                      year: 'numeric',
-                      month: 'long',
-                      day: 'numeric',
-                    }
-                  )}
+                  {new Date(user.last_visit).toLocaleDateString('en-US', {
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric',
+                  })}
                 </span>
               </div>
             </div>

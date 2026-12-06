@@ -394,7 +394,7 @@ const BeatmapPage: React.FC = () => {
           const mode = targetBeatmap.mode || 'osu';
           const newUrl = `/beatmapsets/${beatmapsetData.id}#${mode}/${targetBeatmap.id}`;
           const currentInternalUrl = `${window.location.pathname.replace(
-            /^\/(?:en|zh)(?=\/|$)/,
+            /^\/en(?=\/|$)/,
             ''
           )}${window.location.hash}`;
           if (currentInternalUrl !== newUrl) {

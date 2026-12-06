@@ -171,7 +171,7 @@ export const settingsPage = {
       description: 'Manage your login sessions and trusted devices',
       clientNames: {
         game: 'Game client',
-        web: 'g0v0! Web',
+        web: 'Nekosu! Web',
       },
       sessions: {
         title: 'Login Sessions',
@@ -330,7 +330,6 @@ export const settingsPage = {
       language: {
         title: 'Language',
         description: 'Choose interface language',
-        zh: '中文',
         en: 'English',
         ja: '日本語',
       },

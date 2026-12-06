@@ -5,12 +5,7 @@ const robots = (): MetadataRoute.Robots => ({
   rules: {
     userAgent: '*',
     allow: '/',
-    disallow: [
-      '/en/settings',
-      '/zh/settings',
-      '/en/oauth/',
-      '/zh/oauth/',
-    ],
+    disallow: ['/en/settings', '/en/oauth/'],
   },
   sitemap: new URL('/sitemap.xml', SITE_URL).toString(),
   host: SITE_URL.origin,

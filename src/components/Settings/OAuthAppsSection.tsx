@@ -234,7 +234,7 @@ const OAuthAppCard: React.FC<OAuthAppCardProps> = ({
   copiedField,
   onCopy,
 }) => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(false);
 
   return (
@@ -265,10 +265,7 @@ const OAuthAppCard: React.FC<OAuthAppCardProps> = ({
               </button>
             </div>
             <span>
-              {t('settings.oauth.created')}:{' '}
-              {new Date(app.created_at).toLocaleDateString(
-                i18n.language === 'zh' ? 'zh-CN' : 'en-US'
-              )}
+              {t('settings.oauth.created')}: {new Date(app.created_at).toLocaleDateString('en-US')}
             </span>
           </div>
         </div>

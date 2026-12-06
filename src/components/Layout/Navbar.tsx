@@ -176,12 +176,6 @@ interface LanguageConfig {
 // 支持的语言列表
 const SUPPORTED_LANGUAGES: LanguageConfig[] = [
   {
-    code: 'zh',
-    name: 'Chinese',
-    nativeName: '中文',
-    flag: 'cn',
-  },
-  {
     code: 'en',
     name: 'English',
     nativeName: 'English',
@@ -478,14 +472,14 @@ const Navbar: React.FC = () => {
   useEffect(() => {
     if (typeof document === 'undefined') return;
 
-    const language: AppLanguages = i18n.resolvedLanguage === 'zh' ? 'zh' : 'en';
+    const language: AppLanguages = 'en';
     const isBeatmapDetail = /^\/(?:beatmaps|beatmapsets)\/\d+$/.test(location.pathname);
     const isInitialBeatmapRender =
       initialPathnameRef.current === location.pathname && isBeatmapDetail;
 
     // 保留服务端为首屏谱面详情生成的精确标题；后续客户端切换使用通用详情标题。
     if (isInitialBeatmapRender) return;
-    document.title = String(createPageMetadata(language, location.pathname).title ?? 'g0v0!');
+    document.title = String(createPageMetadata(language, location.pathname).title ?? 'Nekosu!');
   }, [i18n.resolvedLanguage, location.pathname]);
   // 通过全局通知上下文获取统一的 unreadCount
   let unreadCount: {
@@ -557,7 +551,7 @@ const Navbar: React.FC = () => {
                   >
                     <div className="relative">
                       <img
-                        src="/logo.png"
+                        src="/logo.webp"
                         alt={t('common.brandAlt')}
                         className="w-8 h-8 lg:w-9 lg:h-9 object-contain"
                       />
@@ -668,7 +662,7 @@ const Navbar: React.FC = () => {
             <Link to="/" className="flex items-center space-x-3 group">
               <div className="relative">
                 <img
-                  src="/logo.png"
+                  src="/logo.webp"
                   alt={t('common.brandAlt')}
                   className="w-8 h-8 object-contain"
                 />

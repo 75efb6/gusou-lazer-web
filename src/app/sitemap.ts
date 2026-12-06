@@ -20,7 +20,7 @@ const sitemap = (): MetadataRoute.Sitemap =>
       alternates: {
         languages: {
           en: new URL(`/en${path}`, SITE_URL).toString(),
-          'zh-CN': new URL(`/zh${path}`, SITE_URL).toString(),
+          'x-default': new URL(`/en${path}`, SITE_URL).toString(),
         },
       },
     }))

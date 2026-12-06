@@ -1,10 +1,9 @@
 export const common = {
-  brandName: 'g0v0!',
-  brandAlt: 'g0v0! logo',
+  brandName: 'Nekosu!',
+  brandAlt: 'Nekosu! logo',
   language: {
     label: 'Language',
     switch: 'Switch to {{language}}',
-    zh: 'Chinese',
     en: 'English',
     ja: 'Japanese',
     ko: 'Korean',

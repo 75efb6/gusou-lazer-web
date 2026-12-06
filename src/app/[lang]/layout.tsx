@@ -29,7 +29,7 @@ export const generateMetadata = async ({ params }: LanguageLayoutProps): Promise
 
   return {
     metadataBase: SITE_URL,
-    applicationName: 'g0v0!',
+    applicationName: 'Nekosu!',
     authors: [{ name: 'GooGuTeam', url: 'https://github.com/g0v0-team/g0v0-server' }],
     creator: 'GooGuTeam',
     publisher: 'GooGuTeam',
@@ -52,7 +52,7 @@ const LanguageLayout = async ({ children, params }: LanguageLayoutProps) => {
   if (!isSupportedLanguage(lang)) notFound();
 
   return (
-    <html lang={lang === 'zh' ? 'zh-CN' : 'en'} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body suppressHydrationWarning>
         <NextTopLoader
           color="var(--profile-color, #5ca9e5)"

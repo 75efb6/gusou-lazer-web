@@ -8,17 +8,17 @@ export const howToJoinPage = {
       title: 'Using Our Client',
       recommended: 'Recommended',
       description:
-        'This method is recommended for all users who can run the g0v0! client on their platform.',
+        'This method is recommended for all users who can run the Nekosu! client on their platform.',
       steps: {
         title: 'Steps:',
         step1: {
-          title: 'Download g0v0! Client',
+          title: 'Download Nekosu! Client',
           pcVersion: 'PC Version:',
           androidVersion: 'Android Version:',
           downloadPc: 'Download from GitHub Releases',
           downloadAndroidDomestic: 'Download (China Only)',
           downloadAndroidOverseas: 'Download (For global network)',
-          downloadClient: 'Download g0v0! Client',
+          downloadClient: 'Download Nekosu! Client',
           platform: 'Platform:',
           platforms: {
             windows: 'Windows',
@@ -34,10 +34,9 @@ export const howToJoinPage = {
             intel: 'x64 (Intel)',
             appleSilicon: 'aarch64 (Apple Silicon)',
           },
-          useUnstable: 'Use unstable version (robin channel)',
         },
         step2: {
-          title: 'Start the game and enjoy g0v0!',
+          title: 'Start the game and enjoy Nekosu!',
         },
       },
     },

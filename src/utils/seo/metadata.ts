@@ -12,20 +12,16 @@ export const createPageMetadata = (
   const copy = getSeoCopy(language, pathname, data);
   const canonical = getLocalizedPath(language, pathname);
   const shouldIndex = !PRIVATE_PATHS.some((pattern) => pattern.test(pathname));
-  const image = data.user?.avatar_url || data.beatmapset?.covers?.cover || '/g0v0.webp';
+  const image = data.user?.avatar_url || data.beatmapset?.covers?.cover || '/logo.webp';
 
   return {
     title: copy.title,
     description: copy.description,
-    keywords:
-      language === 'zh'
-        ? ['g0v0!', '咕哦！', 'stable', 'lazer', '谱面', '排行榜', '节奏游戏']
-        : ['g0v0!', 'stable', 'lazer', 'beatmaps', 'rankings', 'rhythm game'],
+    keywords: ['Nekosu!', 'stable', 'lazer', 'beatmaps', 'rankings', 'rhythm game'],
     alternates: {
       canonical,
       languages: {
         en: getLocalizedPath('en', pathname),
-        'zh-CN': getLocalizedPath('zh', pathname),
         'x-default': getLocalizedPath('en', pathname),
       },
     },
@@ -42,12 +38,12 @@ export const createPageMetadata = (
     },
     openGraph: {
       type: 'website',
-      siteName: 'g0v0!',
+      siteName: 'Nekosu!',
       title: copy.title,
       description: copy.description,
       url: canonical,
-      locale: language === 'zh' ? 'zh_CN' : 'en_US',
-      alternateLocale: language === 'zh' ? ['en_US'] : ['zh_CN'],
+      locale: 'en_US',
+      alternateLocale: ['en_US'],
       images: [{ url: image, alt: copy.title }],
     },
     twitter: {

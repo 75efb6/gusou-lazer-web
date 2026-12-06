@@ -31,9 +31,9 @@ export const createStructuredData = (
     url,
     isPartOf: {
       '@type': 'WebSite',
-      name: 'g0v0!',
+      name: 'Nekosu!',
       url: SITE_URL.toString(),
-      inLanguage: ['en', 'zh-CN'],
+      inLanguage: ['en'],
     },
   };
 };

@@ -20,7 +20,7 @@ interface TrustedDeviceManagementProps {
 }
 
 const TrustedDeviceManagement: React.FC<TrustedDeviceManagementProps> = ({ className = '' }) => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [devicesData, setDevicesData] = useState<TrustedDevicesResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [removingDeviceId, setRemovingDeviceId] = useState<number | null>(null);
@@ -138,7 +138,7 @@ const TrustedDeviceManagement: React.FC<TrustedDeviceManagementProps> = ({ class
 
   // 格式化日期
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString(i18n.language === 'zh' ? 'zh-CN' : 'en-US', {
+    return new Date(dateString).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',

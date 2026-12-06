@@ -32,7 +32,7 @@ function hello() {
 [*]列表项3
 [/list]
 
-[url=${SITE_URL.href}]g0v0! 官网[/url]
+[url=${SITE_URL.href}]Nekosu! official site[/url]
 [profile=123456]用户链接[/profile]
 
 [centre]居中文本[/centre]
@@ -41,7 +41,7 @@ function hello() {
 
 [notice]重要通知内容[/notice]
 
-[img]${new URL('/g0v0.webp', SITE_URL).href}[/img]
+[img]${new URL('/logo.webp', SITE_URL).href}[/img]
 
 [youtube]dQw4w9WgXcQ[/youtube]`);
 

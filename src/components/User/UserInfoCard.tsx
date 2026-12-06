@@ -14,7 +14,7 @@ interface UserInfoCardProps {
 }
 
 const UserInfoCard: React.FC<UserInfoCardProps> = ({ user, delay = 0 }) => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
 
   return (
     <motion.div
@@ -37,14 +37,11 @@ const UserInfoCard: React.FC<UserInfoCardProps> = ({ user, delay = 0 }) => {
               {t('common.joinDate')}
             </span>
             <span className="text-gray-900 dark:text-white font-medium text-base">
-              {new Date(user.join_date).toLocaleDateString(
-                i18n.language === 'zh' ? 'zh-CN' : 'en-US',
-                {
-                  year: 'numeric',
-                  month: 'short',
-                  day: 'numeric',
-                }
-              )}
+              {new Date(user.join_date).toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+              })}
             </span>
           </div>
         )}
@@ -55,14 +52,11 @@ const UserInfoCard: React.FC<UserInfoCardProps> = ({ user, delay = 0 }) => {
               {t('common.lastVisit')}
             </span>
             <span className="text-gray-900 dark:text-white font-medium text-base">
-              {new Date(user.last_visit).toLocaleDateString(
-                i18n.language === 'zh' ? 'zh-CN' : 'en-US',
-                {
-                  year: 'numeric',
-                  month: 'short',
-                  day: 'numeric',
-                }
-              )}
+              {new Date(user.last_visit).toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+              })}
             </span>
           </div>
         )}

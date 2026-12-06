@@ -14,9 +14,7 @@ import {
   FaPaperPlane,
   FaChartBar,
   FaChevronDown,
-  FaQq,
   FaDiscord,
-  FaGithub,
 } from 'react-icons/fa';
 
 // 果冻动画 + 呼吸动画样式
@@ -131,25 +129,6 @@ const HeroSection: React.FC = () => {
               <div className="w-full max-w-sm sm:max-w-xl lg:max-w-2xl">
                 <div className="grid grid-cols-3 gap-1.5 sm:gap-2 md:gap-3 w-full">
                   <a
-                    href="https://qm.qq.com/q/Uw8tOkgJSS"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group w-full flex flex-col sm:flex-row items-center justify-center bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg text-xs transition-all duration-200 hover:scale-105 hover:shadow-lg"
-                  >
-                    <div className="px-2 py-1.5 sm:px-3 sm:py-2 flex flex-col sm:flex-row items-center justify-center whitespace-nowrap w-full sm:w-auto">
-                      <FaQq className="mb-1 sm:mb-0 sm:mr-2 text-base sm:text-lg w-4 h-4 sm:w-5 sm:h-5" />
-                      <span className="font-medium text-xs sm:text-sm">
-                        {t('hero.community.qq')}
-                      </span>
-                    </div>
-                    <div className="hidden sm:flex sm:items-center sm:justify-center px-2 sm:px-3 py-1.5 sm:py-2 bg-sky-600 group-hover:bg-sky-500 dark:bg-sky-700 dark:group-hover:bg-sky-600 text-white rounded-r-lg transition-colors duration-200 whitespace-nowrap w-full">
-                      <span className="font-semibold text-xs sm:text-sm text-center">
-                        1059561526
-                      </span>
-                    </div>
-                  </a>
-
-                  <a
                     href="https://discord.gg/AhzJXXWYfF"
                     target="_blank"
                     rel="noopener noreferrer"
@@ -164,25 +143,6 @@ const HeroSection: React.FC = () => {
                     <div className="hidden sm:flex sm:items-center sm:justify-center px-2 sm:px-3 py-1.5 sm:py-2 bg-indigo-600 group-hover:bg-indigo-500 dark:bg-indigo-700 dark:group-hover:bg-indigo-600 text-white rounded-r-lg transition-colors duration-200 whitespace-nowrap w-full">
                       <span className="font-semibold text-xs sm:text-sm text-center">
                         {t('hero.community.discordTag')}
-                      </span>
-                    </div>
-                  </a>
-
-                  <a
-                    href="https://github.com/g0v0-team"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group w-full flex flex-col sm:flex-row items-center justify-center bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg text-xs transition-all duration-200 hover:scale-105 hover:shadow-lg"
-                  >
-                    <div className="px-2 py-1.5 sm:px-3 sm:py-2 flex flex-col sm:flex-row items-center justify-center whitespace-nowrap w-full sm:w-auto">
-                      <FaGithub className="mb-1 sm:mb-0 sm:mr-2 text-base sm:text-lg w-4 h-4 sm:w-5 sm:h-5" />
-                      <span className="font-medium text-xs sm:text-sm">
-                        {t('hero.community.github')}
-                      </span>
-                    </div>
-                    <div className="hidden sm:flex sm:items-center sm:justify-center px-2 sm:px-3 py-1.5 sm:py-2 bg-gray-800 group-hover:bg-gray-700 dark:bg-gray-600 dark:group-hover:bg-gray-500 text-white rounded-r-lg transition-colors duration-200 whitespace-nowrap w-full">
-                      <span className="font-semibold text-xs sm:text-sm text-center">
-                        GooGuTeam
                       </span>
                     </div>
                   </a>
@@ -206,7 +166,7 @@ const HeroSection: React.FC = () => {
               <div className="relative">
                 {/* 泛光层 - 模糊 + 高饱和度 + 果冻动画 */}
                 <img
-                  src="/g0v0.webp"
+                  src="/logo.webp"
                   alt=""
                   aria-hidden="true"
                   className="absolute inset-0 w-full h-full object-contain rounded-2xl blur-[50px] saturate-[2] opacity-80"
@@ -216,8 +176,8 @@ const HeroSection: React.FC = () => {
                 />
                 {/* 原图层 */}
                 <img
-                  src="/g0v0.webp"
-                  alt="g0v0"
+                  src="/logo.webp"
+                  alt="Nekosu"
                   className="relative w-full h-auto object-contain rounded-2xl"
                 />
               </div>
@@ -267,7 +227,7 @@ const HeroSection: React.FC = () => {
                     imageAlt={t(feature.imageAltKey)}
                     title={t(feature.titleKey)}
                     content={
-                      index === 6 ? (
+                      index === 3 ? (
                         <Trans
                           i18nKey={feature.contentKey}
                           components={{

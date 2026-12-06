@@ -16,7 +16,6 @@ import CustomSelect from '@/components/UI/CustomSelect';
 type ClientPlatform = 'windows' | 'linux' | 'macos' | 'android' | 'ios';
 type DesktopPlatform = Extract<ClientPlatform, 'windows' | 'linux' | 'macos'>;
 type ClientArchitecture = 'x64' | 'aarch64';
-type ReleaseChannel = 'g0v0' | 'robin';
 
 type ClientAssetNames = {
   windows: Record<ClientArchitecture, string>;
@@ -36,23 +35,22 @@ type BrowserNavigator = Navigator & {
 
 const clientAssetNames: ClientAssetNames = {
   windows: {
-    x64: 'g0v0-win-Setup.exe',
-    aarch64: 'g0v0-win-arm64-Setup.exe',
+    x64: 'neko!-win-Setup.exe',
+    aarch64: 'neko!-win-arm64-Setup.exe',
   },
   linux: {
-    x64: 'g0v0.AppImage',
-    aarch64: 'g0v0-arm64.AppImage',
+    x64: 'neko!.AppImage',
+    aarch64: 'neko!-arm64.AppImage',
   },
   macos: {
-    x64: 'g0v0-osx-x64-Setup.pkg',
-    aarch64: 'g0v0-osx-arm64-Setup.pkg',
+    x64: 'neko!-osx-x64-Setup.pkg',
+    aarch64: 'neko!-osx-arm64-Setup.pkg',
   },
-  android: 'g0v0.apk',
-  ios: 'g0v0-ios.ipa',
+  android: 'neko!.apk',
+  ios: 'neko!-ios.ipa',
 };
 
-const githubReleasesUrl = 'https://github.com/g0v0-team/g0v0/releases';
-const robinReleaseTag = 'v2026.1012.1-robin';
+const githubReleasesUrl = 'https://github.com/75efb6/nekosu!lazer/releases';
 
 const getClientAssetName = (platform: ClientPlatform, architecture: ClientArchitecture): string => {
   if (platform === 'android' || platform === 'ios') {
@@ -62,10 +60,8 @@ const getClientAssetName = (platform: ClientPlatform, architecture: ClientArchit
   return clientAssetNames[platform][architecture];
 };
 
-const getClientDownloadUrl = (assetName: string, channel: ReleaseChannel): string => {
-  const releasePath = channel === 'g0v0' ? 'latest/download' : `download/${robinReleaseTag}`;
-  return `${githubReleasesUrl}/${releasePath}/${assetName}`;
-};
+const getClientDownloadUrl = (assetName: string): string =>
+  `${githubReleasesUrl}/latest/download/${assetName}`;
 
 const detectClientPlatform = (browserNavigator: BrowserNavigator): ClientPlatform => {
   const userAgent = browserNavigator.userAgent;
@@ -180,7 +176,6 @@ const HowToJoinPage: React.FC = () => {
   const { t } = useTranslation();
   const [platform, setPlatform] = useState<ClientPlatform>('windows');
   const [architecture, setArchitecture] = useState<ClientArchitecture>('x64');
-  const [isUnstable, setIsUnstable] = useState(false);
 
   useEffect(() => {
     const browserNavigator = navigator as BrowserNavigator;
@@ -225,9 +220,8 @@ const HowToJoinPage: React.FC = () => {
           : t('howToJoin.method1.steps.step1.architectures.aarch64'),
     },
   ];
-  const releaseChannel: ReleaseChannel = isUnstable ? 'robin' : 'g0v0';
   const clientAssetName = getClientAssetName(platform, architecture);
-  const clientDownloadUrl = getClientDownloadUrl(clientAssetName, releaseChannel);
+  const clientDownloadUrl = getClientDownloadUrl(clientAssetName);
 
   return (
     <div className="min-h-screen" style={{ background: 'var(--bg-primary)' }}>
@@ -288,30 +282,12 @@ const HowToJoinPage: React.FC = () => {
                           </span>
                           <CustomSelect
                             value={architecture}
-                            onChange={(arch) =>
-                              setArchitecture(arch as ClientArchitecture)
-                            }
+                            onChange={(arch) => setArchitecture(arch as ClientArchitecture)}
                             options={architectureOptions}
                           />
                         </label>
                       )}
                     </div>
-
-                    <label className="mt-4 flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-default px-3 py-3 transition hover:border-osu-pink/60">
-                      <span className="block text-sm font-semibold text-text-primary">
-                        {t('howToJoin.method1.steps.step1.useUnstable')}
-                      </span>
-                      <span className="relative inline-flex flex-shrink-0 items-center">
-                        <input
-                          type="checkbox"
-                          role="switch"
-                          checked={isUnstable}
-                          onChange={(event) => setIsUnstable(event.target.checked)}
-                          className="peer sr-only"
-                        />
-                        <span className="h-6 w-11 rounded-full bg-gray-300 transition-colors after:absolute after:left-1 after:top-1 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform after:content-[''] peer-checked:bg-osu-pink peer-checked:after:translate-x-5 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-osu-pink/50 dark:bg-gray-700"></span>
-                      </span>
-                    </label>
 
                     <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
                       <a

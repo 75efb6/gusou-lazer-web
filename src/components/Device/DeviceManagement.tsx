@@ -8,7 +8,7 @@ import type { DeviceSession } from '../../types/device';
 import RevokeSessionModal from './RevokeSessionModal';
 
 const DeviceManagement: React.FC = () => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
   const [isLoadingSessions, setIsLoadingSessions] = useState(true);
   const [revokingSessionId, setRevokingSessionId] = useState<number | null>(null);
@@ -134,7 +134,7 @@ const DeviceManagement: React.FC = () => {
 
   // 格式化日期
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString(i18n.language === 'zh' ? 'zh-CN' : 'en-US', {
+    return new Date(dateString).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',

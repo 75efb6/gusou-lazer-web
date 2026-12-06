@@ -2,7 +2,7 @@
 
 ## 项目定位
 
-`gusou-lazer-web` 是面向 g0v0 / 上游 lazer 生态的 Next.js Web 客户端。公开页面由 App Router 服务端渲染，现有复杂交互页面通过 React Router 兼容层渐进迁移。
+`gusou-lazer-web` 是面向 Nekosu!（powered by g0v0 server）/ 上游 lazer 生态的 Next.js Web 客户端。公开页面由 App Router 服务端渲染，现有复杂交互页面通过 React Router 兼容层渐进迁移。
 
 - 仓库：<https://github.com/GooGuJiang/gusou-lazer-web>
 - API 服务默认地址：`https://lazer-api.g0v0.top`
@@ -21,7 +21,7 @@
 | 样式       | Tailwind CSS 3、CSS 自定义属性、OKLCH 主题色                             |
 | HTTP       | Axios，共享拦截器处理认证、设备标识和 token 刷新                         |
 | 状态       | React Context、Hooks、局部 `useState`                                    |
-| 国际化     | i18next、react-i18next，目前支持 `en` 和 `zh`                            |
+| 国际化     | i18next、react-i18next，目前仅支持 `en`                                  |
 | UI 与动画  | lucide-react、react-icons、Headless UI、Floating UI、Framer Motion、GSAP |
 | 部署       | Vercel，Next.js Server Rendering                                         |
 
@@ -49,7 +49,7 @@
 │   ├── i18n/
 │   │   ├── index.ts              # i18next 初始化和语言选择
 │   │   ├── resources.ts          # 语言资源汇总及语言类型
-│   │   └── locales/en|zh/        # 分领域语言包
+│   │   └── locales/en/          # 分领域语言包
 │   ├── views/                    # 兼容层的路由页面组件；不要使用保留目录 src/pages
 │   ├── styles/                   # Tailwind 入口、主题变量和专项 CSS
 │   ├── types/                    # 共享领域类型，通过 types/index.ts 汇总导出
@@ -139,8 +139,8 @@
 ## 国际化
 
 - 用户可见的新文案应通过 `useTranslation()` 和 `t()` 提供，不要只在某个页面硬编码单一语言。
-- 翻译按领域维护在 `src/i18n/locales/en/` 与 `src/i18n/locales/zh/`，新增文案时两种语言必须同步增加相同的 key。
-- 新语言资源需要在 `src/i18n/resources.ts` 注册，并同步更新 `AppLanguages`、语言选择器和 `supportedLanguages`。
+- 翻译按领域维护在 `src/i18n/locales/en/`，新增文案时需与现有 key 层级保持一致。
+- 新语言资源需要在 `src/i18n/resources.ts` 注册，并同步更新 `AppLanguages`、语言选择器和 `SUPPORTED_LANGUAGES`。
 - 不要修改已有 key 的语义或层级来复用不匹配的文案。
 
 ## 环境变量与部署

@@ -10,7 +10,7 @@ import type { TeamDetailResponse, User, GameMode } from '../types';
 import { useSsrData } from '../contexts/useSsrData';
 
 const TeamDetailPage: React.FC = () => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { teamId } = useParams<{ teamId: string }>();
   const { publicPage } = useSsrData();
   const initialTeamDetail =
@@ -46,7 +46,7 @@ const TeamDetailPage: React.FC = () => {
   }, [teamId, initialTeamDetail]);
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString(i18n.language === 'zh' ? 'zh-CN' : 'en-US', {
+    return new Date(dateString).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'long',
       day: 'numeric',

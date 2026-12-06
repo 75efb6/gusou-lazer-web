@@ -22,6 +22,12 @@ export const proxy = (request: NextRequest) => {
     return response;
   }
 
+  // 旧版 /zh 前缀已下线，直接并入 /en，避免重定向到 /en/zh/...
+  if (pathLanguage === 'zh') {
+    const rest = pathname.slice('/zh'.length);
+    return NextResponse.redirect(new URL(`/en${rest}${request.nextUrl.search}`, request.url));
+  }
+
   const cookieLanguage = request.cookies.get(LANGUAGE_COOKIE)?.value;
   const language =
     cookieLanguage && isSupportedLanguage(cookieLanguage)
