@@ -406,11 +406,11 @@ const HowToJoinPage: React.FC = () => {
                 <div className="grid gap-4 rounded-xl border border-gray-200 bg-gray-50 p-5 dark:border-gray-700 dark:bg-gray-800/50">
                   <CodeSnippet
                     label={t('howToJoin.method2.steps.step3.apiUrl')}
-                    text="https://lazer-api.g0v0.top"
+                    text="https://lazer-api.neko.org.es"
                   />
                   <CodeSnippet
                     label={t('howToJoin.method2.steps.step3.websiteUrl')}
-                    text="https://osu.g0v0.top"
+                    text="https://lazer.neko.org.es"
                   />
                 </div>
               </StepItem>
